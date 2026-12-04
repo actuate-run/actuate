@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { configChanged, deploy, prepareDeploy } from "../src/deploy.js";
-import { fakeServer, runCli, secretProject } from "./helpers.js";
+import { fakeServer, paidProject, runCli, secretProject } from "./helpers.js";
 
 const fixture = fileURLToPath(new URL("./fixtures/project", import.meta.url));
 const quiet = () => {};
@@ -37,7 +37,14 @@ describe("actuate deploy", () => {
     const result = JSON.parse(out.join("\n"));
     expect(result).toMatchObject({ dryRun: true, name: "fixture_greeter", plan: { id: "maker", source: "--plan" }, issues: [], metadata: { capabilities: ["messaging"] } });
     expect(result.bundle.sha256).toMatch(/^[0-9a-f]{64}$/);
-    expect(await deploy("actuator.ts", fixture, { config: true, dryRun: true, plan: "sandbox", log: quiet })).toBe(1);
+    // The Sandbox sends messages too; it has no payment providers.
+    expect(await deploy("actuator.ts", fixture, { config: true, dryRun: true, plan: "sandbox", log: quiet })).toBe(0);
+    const paid = paidProject();
+    try {
+      expect(await deploy("actuator.ts", paid, { config: false, dryRun: true, plan: "sandbox", log: quiet })).toBe(1);
+    } finally {
+      rmSync(paid, { recursive: true, force: true });
+    }
   });
 
   it("--dry-run prints the MCP tool entry agents will see", async () => {

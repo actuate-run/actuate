@@ -110,6 +110,31 @@ describe("withPlatformGuards", () => {
 
 describe("withPlatformGuards with a plan", () => {
   it("refuses capabilities the plan lacks, with the platform's message, and leaves optional ones undefined", async () => {
+    const bills: number[] = [];
+    const payment = { createBill: async (r: { amount: number }) => (bills.push(r.amount), { id: "b", url: "https://pay.test/b" }), getBill: async () => null };
+    const act = defineActuator({
+      name: "bill",
+      description: "test",
+      input: z.object({}),
+      capabilities: ["payment"],
+      optionalCapabilities: ["llm"],
+      async run(ctx) {
+        const hasLlm = ctx.llm !== undefined;
+        await ctx.step.do("bill", () => ctx.payment.createBill({ amount: 5, referenceId: "r" }));
+        return hasLlm;
+      },
+    });
+    const llm = { complete: async () => ({ text: "", model: "x" }) };
+    const sandbox = engine(act, { plan: PLANS.sandbox }, { payment, llm } as never);
+    const run = await sandbox.start();
+    expect(sandbox.manager.getRun(run.runId)?.error?.message).toBe("The Sandbox plan cannot use payment. Upgrade to Maker to use providers.");
+    expect(bills).toEqual([]);
+    const maker = engine(act, { plan: PLANS.maker }, { payment, llm } as never);
+    expect(maker.manager.getRun((await maker.start()).runId)?.output).toBe(true);
+    expect(bills).toEqual([5]);
+  });
+
+  it("lets the Sandbox send messages", async () => {
     const sent: string[] = [];
     const messaging = { send: async (to: string) => (sent.push(to), { id: "m", channel: "test" }) };
     const act = defineActuator({
@@ -117,20 +142,13 @@ describe("withPlatformGuards with a plan", () => {
       description: "test",
       input: z.object({}),
       capabilities: ["messaging"],
-      optionalCapabilities: ["llm"],
       async run(ctx) {
-        const hasLlm = ctx.llm !== undefined;
         await ctx.step.do("send", () => ctx.messaging.send("a", "b"));
-        return hasLlm;
+        return "sent";
       },
     });
-    const llm = { complete: async () => ({ text: "", model: "x" }) };
-    const sandbox = engine(act, { plan: PLANS.sandbox }, { messaging, llm });
-    const run = await sandbox.start();
-    expect(sandbox.manager.getRun(run.runId)?.error?.message).toBe("The Sandbox plan cannot use messaging. Upgrade to Maker to use providers.");
-    expect(sent).toEqual([]);
-    const maker = engine(act, { plan: PLANS.maker }, { messaging, llm });
-    expect(maker.manager.getRun((await maker.start()).runId)?.output).toBe(true);
+    const sandbox = engine(act, { plan: PLANS.sandbox }, { messaging });
+    expect(sandbox.manager.getRun((await sandbox.start()).runId)?.output).toBe("sent");
     expect(sent).toEqual(["a"]);
   });
 });

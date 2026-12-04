@@ -61,8 +61,12 @@ describe("actuate dev with the platform's guards (Sandbox)", () => {
   });
 
   it("refuses capabilities the plan doesn't include, as the platform refuses the deploy", async () => {
-    const run = await dev.call("/run", { mode: "send" });
-    expect(run).toMatchObject({ status: "FAILED", error: { message: "The Sandbox plan cannot use messaging. Upgrade to Maker to use providers." } });
+    const run = await dev.call("/run", { mode: "bill" });
+    expect(run).toMatchObject({ status: "FAILED", error: { message: "The Sandbox plan cannot use payment. Upgrade to Maker to use providers." } });
+  });
+
+  it("sends messages, which the Sandbox allows", async () => {
+    expect(await dev.call("/run", { mode: "send" })).toMatchObject({ status: "COMPLETED", output: "console" });
   });
 
   it("applies the plan's longest wait", async () => {
@@ -75,7 +79,7 @@ describe("actuate dev on a Sandbox plan that was only defaulted", () => {
   it("keeps the guards but lets capabilities through (the startup warning says the deploy would be refused)", async () => {
     const dev = await start("sandbox", { refuseCapabilities: false });
     try {
-      expect(await dev.call("/run", { mode: "send" })).toMatchObject({ status: "COMPLETED", output: "console" });
+      expect(await dev.call("/run", { mode: "bill" })).toMatchObject({ status: "COMPLETED" });
       expect(await dev.call("/run", { mode: "pragma" })).toMatchObject({ status: "FAILED" });
     } finally {
       await dev.mf.dispose();

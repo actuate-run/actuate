@@ -57,3 +57,26 @@ export function secretProject(config: unknown, opts: { outsideRepo?: boolean } =
   }
   return dir;
 }
+
+/**
+ * A project like fixtures/project whose actuator also takes payments, which no plan without payment providers (the
+ * Sandbox) deploys. Under fixtures/, so @actuate/sdk resolves; remove it with rmSync when done.
+ */
+export function paidProject(): string {
+  const dir = mkdtempSync(join(fileURLToPath(new URL("./fixtures", import.meta.url)), ".tmp-"));
+  writeFileSync(
+    join(dir, "actuator.ts"),
+    `import { defineActuator, z } from "@actuate/sdk";
+export default defineActuator({
+  name: "fixture_biller",
+  description: "Bills someone. A fixture for the CLI's tests.",
+  input: z.object({ name: z.string().min(1) }),
+  capabilities: ["payment", "messaging"],
+  async run(ctx, input) {
+    return ctx.step.do("bill", () => ctx.payment.createBill({ amount: 10, referenceId: input.name }));
+  },
+});
+`,
+  );
+  return dir;
+}
