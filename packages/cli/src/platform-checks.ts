@@ -2,7 +2,7 @@ import { z, type Actuator } from "@actuate/sdk";
 import { unredactedSecretDefaultIssues } from "./config-secrets.js";
 import { cronProblem, parseCron } from "./cron.js";
 import type { ActuatorMetadata } from "./load.js";
-import { MAX_BUNDLE_BYTES, planAllowsProvider, type PlanRules } from "./plans.js";
+import { MAX_BUNDLE_BYTES, capabilityRefusal, kindsText, planAllowsProvider, type PlanRules } from "./plans.js";
 
 /**
  * The hosted platform's deploy checks, mirrored so `actuate check --platform`
@@ -115,7 +115,7 @@ export function platformChecks(input: PlatformCheckInput): PlatformIssue[] {
 
   const disallowed = m.capabilities.filter((c) => !plan.capabilities.includes(c as never));
   if (disallowed.length) {
-    planRule("plan-capability", `The ${plan.name} plan cannot use ${disallowed.join(", ")}. Upgrade to Maker to use providers.`);
+    planRule("plan-capability", capabilityRefusal(plan, disallowed));
   }
   const optionalOff = m.optionalCapabilities.filter((c) => !plan.capabilities.includes(c as never));
   if (optionalOff.length) {
@@ -138,7 +138,7 @@ export function platformChecks(input: PlatformCheckInput): PlatformIssue[] {
     // Configured, but only through kinds the plan refuses: say which kinds it takes (the platform's wording).
     const why = missing
       .filter((c) => providers?.some((p) => p.capability === c))
-      .map((c) => ` The ${plan.name} plan uses ${kindsText(plan.providerKinds[c as keyof PlanRules["providerKinds"]] ?? [])} for ${c}.`)
+      .map((c) => ` The ${plan.name} plan uses ${kindsText(plan.providerKinds?.[c as keyof NonNullable<PlanRules["providerKinds"]>] ?? [])} for ${c}.`)
       .join("");
     if (missing.length) error("provider-missing", `No provider configured for: ${missing.join(", ")}. Add one in the dashboard (Settings → Providers) first.${why}`);
   }
@@ -154,13 +154,6 @@ export function platformChecks(input: PlatformCheckInput): PlatformIssue[] {
     }
   }
   return issues;
-}
-
-/** "Telegram or a custom webhook", as the platform names the kinds a plan allows. */
-const KIND_NAMES: Record<string, string> = { telegram: "Telegram", whatsapp: "WhatsApp", slack: "Slack", discord: "Discord", resend: "email (Resend)", "custom-webhook": "a custom webhook" };
-function kindsText(kinds: readonly string[]): string {
-  const names = kinds.map((k) => KIND_NAMES[k] ?? k);
-  return names.length < 2 ? (names[0] ?? "") : `${names.slice(0, -1).join(", ")} or ${names[names.length - 1]}`;
 }
 
 const KEY_TYPES = new Set(["string", "number", "integer", "boolean"]);

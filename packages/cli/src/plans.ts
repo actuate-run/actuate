@@ -18,8 +18,9 @@ export interface PlanRules {
   /**
    * Provider kinds the plan may use, per capability; a capability not listed allows every kind. A provider of another
    * kind (kept from a higher plan) doesn't count as configured, and the platform refuses sends through it.
+   * Optional so a hand-built `PlanRules` from before it still type-checks; missing means every kind.
    */
-  providerKinds: Partial<Record<"messaging" | "payment" | "llm", readonly string[]>>;
+  providerKinds?: Partial<Record<"messaging" | "payment" | "llm", readonly string[]>>;
   maxActuators: number;
   /** Longest single sleep or wait; null means unlimited. */
   maxSleepMs: number | null;
@@ -30,7 +31,7 @@ export interface PlanRules {
     deploysPerDay: number;
     deploysPerMonth: number;
     /** Messages a day through messaging providers, approval and input links included; null: no cap. Enforced by the platform only. */
-    messagesPerDay: number | null;
+    messagesPerDay?: number | null;
   };
 }
 
@@ -108,8 +109,8 @@ export function planFromAccount(me: { plan?: unknown; planDetails?: unknown }): 
   // Only well-formed lists of kinds: anything else falls back to the mirror (an older platform sends none).
   const kinds =
     d.providerKinds && typeof d.providerKinds === "object" && Object.values(d.providerKinds).every((k) => Array.isArray(k) && k.every((x) => typeof x === "string"))
-      ? (d.providerKinds as PlanRules["providerKinds"])
-      : base.providerKinds;
+      ? (d.providerKinds as NonNullable<PlanRules["providerKinds"]>)
+      : (base.providerKinds ?? {});
   const messages = d.limits?.messagesPerDay;
   return {
     id: base.id,
@@ -124,7 +125,7 @@ export function planFromAccount(me: { plan?: unknown; planDetails?: unknown }): 
       passesPerRun: num(d.limits?.passesPerRun, base.limits.passesPerRun),
       deploysPerDay: num(d.limits?.deploysPerDay, base.limits.deploysPerDay),
       deploysPerMonth: num(d.limits?.deploysPerMonth, base.limits.deploysPerMonth),
-      messagesPerDay: messages === null ? null : typeof messages === "number" && Number.isFinite(messages) ? messages : base.limits.messagesPerDay,
+      messagesPerDay: messages === null ? null : typeof messages === "number" && Number.isFinite(messages) ? messages : (base.limits.messagesPerDay ?? null),
     },
   };
 }
@@ -132,6 +133,33 @@ export function planFromAccount(me: { plan?: unknown; planDetails?: unknown }): 
 /** Whether the plan may use a provider of this kind: its capability is on the plan, and the kind on its list, if any. */
 export function planAllowsProvider(plan: Pick<PlanRules, "capabilities" | "providerKinds">, capability: string, kind: string): boolean {
   if (!(plan.capabilities as readonly string[]).includes(capability)) return false;
-  const kinds = plan.providerKinds[capability as keyof PlanRules["providerKinds"]];
+  const kinds = plan.providerKinds?.[capability as keyof NonNullable<PlanRules["providerKinds"]>];
   return kinds === undefined || kinds.includes(kind);
+}
+
+const CAPABILITY_NAMES: Record<string, string> = { messaging: "messaging", payment: "payment", llm: "LLM" };
+
+/** The platform's refusal for capabilities a plan lacks: what upgrading adds (the hosted platform words it the same way). */
+export function capabilityRefusal(plan: Pick<PlanRules, "name">, disallowed: readonly string[]): string {
+  const names = disallowed.map((c) => CAPABILITY_NAMES[c] ?? c);
+  const joined = names.length < 2 ? (names[0] ?? "") : `${names.slice(0, -1).join(", ")} and ${names[names.length - 1]}`;
+  return `The ${plan.name} plan cannot use ${disallowed.join(", ")}. Upgrade to Maker for ${joined} providers.`;
+}
+
+/** How the platform names a messaging kind, and the kinds a plan allows ("Telegram or a custom webhook"). */
+const KIND_NAMES: Record<string, string> = { telegram: "Telegram", whatsapp: "WhatsApp", slack: "Slack", discord: "Discord", resend: "email (Resend)", "custom-webhook": "a custom webhook" };
+export const providerKindName = (kind: string): string => KIND_NAMES[kind] ?? kind;
+export function kindsText(kinds: readonly string[]): string {
+  const names = kinds.map(providerKindName);
+  return names.length < 2 ? (names[0] ?? "") : `${names.slice(0, -1).join(", ")} or ${names[names.length - 1]}`;
+}
+
+/**
+ * The refusal for a send through a messaging kind the plan doesn't allow, as `actuate dev` words it (the platform says
+ * the same of a channel kept from a higher plan), or null when the plan allows it.
+ */
+export function messagingKindRefusal(plan: Pick<PlanRules, "name" | "capabilities" | "providerKinds">, kind: string): string | null {
+  const kinds = plan.providerKinds?.messaging;
+  if (!kinds || kinds.includes(kind)) return null;
+  return `The ${plan.name} plan sends messages through ${kindsText(kinds)} only, not ${providerKindName(kind)}. Upgrade to Maker to send through ${providerKindName(kind)}.`;
 }

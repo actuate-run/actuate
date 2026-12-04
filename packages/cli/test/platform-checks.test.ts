@@ -43,7 +43,7 @@ describe("platform deploy checks", () => {
   it("checks capabilities against the plan", () => {
     const def = { ...base, capabilities: ["payment", "http"], http: { allow: ["api.example.com"] }, optionalCapabilities: ["llm"] };
     expect(check(def as never)).toEqual([
-      "error:plan-capability:The Sandbox plan cannot use payment. Upgrade to Maker to use providers.",
+      "error:plan-capability:The Sandbox plan cannot use payment. Upgrade to Maker for payment providers.",
       "warning:plan-capability:The Sandbox plan has no llm providers, so ctx.llm will be undefined.",
     ]);
     expect(check(def as never, { plan: PLANS.maker })).toEqual([]);

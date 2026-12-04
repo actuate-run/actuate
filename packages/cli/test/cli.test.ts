@@ -56,7 +56,7 @@ describe("actuate check", () => {
       expect(refused.code).toBe(1);
       expect(JSON.parse(refused.out)).toMatchObject({
         errors: 1,
-        platform: { plan: "sandbox", planSource: "--plan", issues: [{ rule: "plan-capability", severity: "error", message: "The Sandbox plan cannot use payment. Upgrade to Maker to use providers." }] },
+        platform: { plan: "sandbox", planSource: "--plan", issues: [{ rule: "plan-capability", severity: "error", message: "The Sandbox plan cannot use payment. Upgrade to Maker for payment providers." }] },
       });
       // --plan means the deploy checks, so it implies --platform.
       const implied = await runCli(["check", "--plan", "sandbox", "--json"], paid);
@@ -85,7 +85,7 @@ describe("actuate check", () => {
     try {
       const res = await runCli(["check", "--platform"], paid);
       expect(res.code).toBe(0);
-      expect(res.out).toContain("warn   The Sandbox plan cannot use payment. Upgrade to Maker to use providers. That is only the default plan here");
+      expect(res.out).toContain("warn   The Sandbox plan cannot use payment. Upgrade to Maker for payment providers. That is only the default plan here");
     } finally {
       rmSync(paid, { recursive: true, force: true });
     }
