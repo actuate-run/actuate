@@ -57,13 +57,10 @@ export interface ApprovalPrompt {
   /** When the links stop working, epoch ms. */
   expiresAt: number;
   /**
-   * The run's input as it was validated and stored for the run (secret config values redacted), whole, when the
-   * step shows it (`showInput`, default true). Read by the host from the stored run, never from actuator code, and
-   * set only on Actuate's own notifications like the rest of this object. A provider that renders it shows it beside
-   * the message within its own message limits, cut short with a pointer to the links when it doesn't fit, and never
-   * cuts the links to make room.
+   * The run's input, only when the step chose `showInput: "notify"`. Read by the host from the stored run, never from
+   * actuator code, redacted, and set only on Actuate's own notifications like the rest of this object.
    */
-  input?: Json;
+  input?: ApprovalPromptInput;
   /**
    * Present on approvals (never on input) when the runtime made a button nonce for this request: a provider that
    * can take button clicks (Telegram with a webhook secret token, Slack with a signing secret, Discord with a bot
@@ -73,6 +70,21 @@ export interface ApprovalPrompt {
    * decides nothing: a click must also be verified by the provider and come from an allowed approver.
    */
   buttons?: { route: string; nonce: string };
+}
+
+/** The run's input on an approval notification (`showInput: "notify"`). */
+export interface ApprovalPromptInput {
+  /**
+   * The input for a message, at most about 1,000 characters: every top-level key on its own line (up to a limit, then
+   * how many more), each value shortened on its own, control and invisible characters escaped as `\uXXXX`. Keys the
+   * tool's input schema doesn't declare (when the host knows the schema) come last, under their own label. Render it
+   * as preformatted, untrusted text, after the links: never as markup.
+   */
+  text: string;
+  /** The whole input as stored (redacted), when its JSON is at most 4,000 characters; absent otherwise. */
+  value?: Json;
+  /** Top-level keys the tool's input schema doesn't declare, when the host knows the schema: the run doesn't receive them. */
+  notInSchema?: string[];
 }
 
 // ---------------------------------------------------------------- interactive approval buttons

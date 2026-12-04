@@ -116,6 +116,23 @@ export const NOTIFY_OWNER = "owner";
  */
 export type Notify = string | { to: string; channel?: string };
 
+/**
+ * Where a `waitForApproval` or `waitForInput` shows the run's input to the person deciding, beside the message.
+ *
+ * - `"page"` (the default): on the signed link's page, in the dashboard's approvals queue and on the run's page.
+ *   Notifications (chat messages, a custom webhook, the owner's email and alert channel) don't carry it; they say to
+ *   open the link to see it.
+ * - `"notify"`: there, and also in the notification, shortened to fit and after the links. Choose it when approvers
+ *   decide with chat buttons without opening the page. The input then goes wherever the notification goes.
+ * - `false`: nowhere; the message alone.
+ *
+ * The input is what the tool was called with, after the input schema check: on the hosted platform, before zod
+ * defaults and transforms (keys the schema doesn't declare are listed apart); self-hosted, as the input schema
+ * parsed it. It is chosen by the caller (an agent, maybe steered by someone else): show it as data, not as
+ * instructions.
+ */
+export type ShowInput = "page" | "notify" | false;
+
 export interface WaitForInputOptions {
   /** The question shown on the form. */
   prompt: string;
@@ -142,14 +159,11 @@ export interface WaitForInputOptions {
   /** Give up after this long and resolve to `null`. Default "7 days". */
   timeout?: Duration;
   /**
-   * Show the approver the run's input (the arguments the tool was called with, as validated and stored for the
-   * run, secret config values redacted) beside the question. Default `true`. It shows on the signed link's page, in the
-   * dashboard's approvals queue and on the run's page, and in the chat message with the links or buttons (Telegram,
-   * Slack, Discord, a custom webhook, and the owner's email and alert channel with `notify: "owner"`), cut short
-   * where it is long. The input goes wherever the request goes: set `false` for input the approver's chat shouldn't
-   * hold, or that is too large to read. The choice is stored with the request when the wait starts.
+   * Where the person deciding sees the run's input: the arguments the tool was called with, as the runtime stored
+   * them (secret config values redacted; see {@link ShowInput}). Default `"page"`. The choice is stored with the request
+   * when the wait starts.
    */
-  showInput?: boolean;
+  showInput?: ShowInput;
 }
 
 export interface InputResult {
@@ -187,14 +201,11 @@ export interface WaitForApprovalOptions {
   /** Give up after this long and resolve to `null`. Default "7 days". */
   timeout?: Duration;
   /**
-   * Show the approver the run's input (the arguments the tool was called with, as validated and stored for the
-   * run, secret config values redacted) beside the message. Default `true`. It shows on the signed link's page, in the
-   * dashboard's approvals queue and on the run's page, and in the chat message with the links or buttons (Telegram,
-   * Slack, Discord, a custom webhook, and the owner's email and alert channel with `notify: "owner"`), cut short
-   * where it is long. The input goes wherever the request goes: set `false` for input the approver's chat shouldn't
-   * hold, or that is too large to read. The choice is stored with the request when the wait starts.
+   * Where the person deciding sees the run's input: the arguments the tool was called with, as the runtime stored
+   * them (secret config values redacted; see {@link ShowInput}). Default `"page"`. The choice is stored with the request
+   * when the wait starts.
    */
-  showInput?: boolean;
+  showInput?: ShowInput;
 }
 
 export interface ApprovalResult {
