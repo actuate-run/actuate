@@ -15,6 +15,11 @@ export interface PlanRules {
   name: string;
   /** Capabilities whose providers this plan may use. */
   capabilities: readonly Capability[];
+  /**
+   * Provider kinds the plan may use, per capability; a capability not listed allows every kind. A provider of another
+   * kind (kept from a higher plan) doesn't count as configured, and the platform refuses sends through it.
+   */
+  providerKinds: Partial<Record<"messaging" | "payment" | "llm", readonly string[]>>;
   maxActuators: number;
   /** Longest single sleep or wait; null means unlimited. */
   maxSleepMs: number | null;
@@ -24,6 +29,8 @@ export interface PlanRules {
     passesPerRun: number;
     deploysPerDay: number;
     deploysPerMonth: number;
+    /** Messages a day through messaging providers, approval and input links included; null: no cap. Enforced by the platform only. */
+    messagesPerDay: number | null;
   };
 }
 
@@ -33,26 +40,30 @@ export const PLANS: Record<PlanId, PlanRules> = {
   sandbox: {
     id: "sandbox",
     name: "Sandbox",
-    capabilities: ["http"],
+    // Messaging through Telegram or a custom webhook, 50 messages a day; no payment or LLM.
+    capabilities: ["messaging", "http"],
+    providerKinds: { messaging: ["telegram", "custom-webhook"] },
     maxActuators: 2,
     maxSleepMs: 7 * DAY,
-    limits: { cronsPerActuator: 3, minCronIntervalMinutes: 60, passesPerRun: 200, deploysPerDay: 30, deploysPerMonth: 300 },
+    limits: { cronsPerActuator: 3, minCronIntervalMinutes: 60, passesPerRun: 200, deploysPerDay: 30, deploysPerMonth: 300, messagesPerDay: 50 },
   },
   maker: {
     id: "maker",
     name: "Maker",
     capabilities: ["messaging", "payment", "llm", "http"],
+    providerKinds: {},
     maxActuators: 15,
     maxSleepMs: null,
-    limits: { cronsPerActuator: 5, minCronIntervalMinutes: 1, passesPerRun: 1_000, deploysPerDay: 200, deploysPerMonth: 2_000 },
+    limits: { cronsPerActuator: 5, minCronIntervalMinutes: 1, passesPerRun: 1_000, deploysPerDay: 200, deploysPerMonth: 2_000, messagesPerDay: null },
   },
   agency: {
     id: "agency",
     name: "Agency",
     capabilities: ["messaging", "payment", "llm", "http"],
+    providerKinds: {},
     maxActuators: 50,
     maxSleepMs: null,
-    limits: { cronsPerActuator: 5, minCronIntervalMinutes: 1, passesPerRun: 1_000, deploysPerDay: 500, deploysPerMonth: 5_000 },
+    limits: { cronsPerActuator: 5, minCronIntervalMinutes: 1, passesPerRun: 1_000, deploysPerDay: 500, deploysPerMonth: 5_000, messagesPerDay: null },
   },
 };
 
@@ -94,10 +105,17 @@ export function planFromAccount(me: { plan?: unknown; planDetails?: unknown }): 
   const base = PLANS[me.plan];
   const d = (me.planDetails ?? {}) as Partial<PlanRules> & { limits?: Partial<PlanRules["limits"]> };
   const num = (v: unknown, fallback: number) => (typeof v === "number" && Number.isFinite(v) ? v : fallback);
+  // Only well-formed lists of kinds: anything else falls back to the mirror (an older platform sends none).
+  const kinds =
+    d.providerKinds && typeof d.providerKinds === "object" && Object.values(d.providerKinds).every((k) => Array.isArray(k) && k.every((x) => typeof x === "string"))
+      ? (d.providerKinds as PlanRules["providerKinds"])
+      : base.providerKinds;
+  const messages = d.limits?.messagesPerDay;
   return {
     id: base.id,
     name: typeof d.name === "string" ? d.name : base.name,
     capabilities: Array.isArray(d.capabilities) ? (d.capabilities as Capability[]) : base.capabilities,
+    providerKinds: kinds,
     maxActuators: num(d.maxActuators, base.maxActuators),
     maxSleepMs: d.maxSleepMs === null ? null : typeof d.maxSleepMs === "number" ? d.maxSleepMs : base.maxSleepMs,
     limits: {
@@ -106,6 +124,14 @@ export function planFromAccount(me: { plan?: unknown; planDetails?: unknown }): 
       passesPerRun: num(d.limits?.passesPerRun, base.limits.passesPerRun),
       deploysPerDay: num(d.limits?.deploysPerDay, base.limits.deploysPerDay),
       deploysPerMonth: num(d.limits?.deploysPerMonth, base.limits.deploysPerMonth),
+      messagesPerDay: messages === null ? null : typeof messages === "number" && Number.isFinite(messages) ? messages : base.limits.messagesPerDay,
     },
   };
+}
+
+/** Whether the plan may use a provider of this kind: its capability is on the plan, and the kind on its list, if any. */
+export function planAllowsProvider(plan: Pick<PlanRules, "capabilities" | "providerKinds">, capability: string, kind: string): boolean {
+  if (!(plan.capabilities as readonly string[]).includes(capability)) return false;
+  const kinds = plan.providerKinds[capability as keyof PlanRules["providerKinds"]];
+  return kinds === undefined || kinds.includes(kind);
 }

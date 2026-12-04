@@ -2,7 +2,7 @@ import { z, type Actuator } from "@actuate/sdk";
 import { unredactedSecretDefaultIssues } from "./config-secrets.js";
 import { cronProblem, parseCron } from "./cron.js";
 import type { ActuatorMetadata } from "./load.js";
-import { MAX_BUNDLE_BYTES, type PlanRules } from "./plans.js";
+import { MAX_BUNDLE_BYTES, planAllowsProvider, type PlanRules } from "./plans.js";
 
 /**
  * The hosted platform's deploy checks, mirrored so `actuate check --platform`
@@ -20,6 +20,11 @@ export interface PlatformIssue {
 export interface AccountFacts {
   /** Capabilities with a provider set up in the dashboard. */
   configuredCapabilities?: readonly string[];
+  /**
+   * The providers set up, by capability and kind (GET /v1/providers). With it, a provider of a kind the plan doesn't
+   * allow (a Slack channel kept after moving to Sandbox) doesn't count, as on the platform.
+   */
+  configuredProviders?: ReadonlyArray<{ capability: string; kind: string }>;
   /** Whether this actuator is already deployed, and how many the account has. */
   exists?: boolean;
   actuatorCount?: number;
@@ -34,7 +39,7 @@ export interface PlatformCheckInput {
   plan: PlanRules;
   /**
    * The plan is only the default (nobody said which: not logged in, no --plan). Then the plan's own rules (capabilities,
-   * cron limits) are warnings, not errors: a fresh project made from a template that sends messages passes `check`.
+   * cron limits) are warnings, not errors: a fresh project made from a template that takes payments passes `check`.
    */
   planDefaulted?: boolean;
   bundleBytes?: number;
@@ -58,7 +63,7 @@ export const PLATFORM_RULES: ReadonlyArray<{ rule: string; checks: string; needs
   { rule: "config", checks: "actuate.config.json is JSON and matches the config schema" },
   { rule: "config-secret", checks: "actuate.config.json sets no secret field while git would commit it (warning; local only)" },
   { rule: "secret-default-not-redacted", checks: "no secret field has a default redaction can't hide: a boolean, or shorter than 6 characters (warning)" },
-  { rule: "provider-missing", checks: "a provider is set up for every required capability", needs: "login" },
+  { rule: "provider-missing", checks: "a provider the plan allows is set up for every required capability (Sandbox: Telegram or a custom webhook for messaging)", needs: "login" },
   { rule: "actuator-limit", checks: "a new actuator fits the plan's actuator count", needs: "login" },
   { rule: "deploy-budget", checks: "deploy attempts left this month", needs: "login" },
 ];
@@ -126,9 +131,16 @@ export function platformChecks(input: PlatformCheckInput): PlatformIssue[] {
   issues.push(...unredactedSecretDefaultIssues(m.configSchema));
 
   const a = input.account;
-  if (a?.configuredCapabilities) {
-    const missing = m.capabilities.filter((c) => c !== "http" && plan.capabilities.includes(c as never) && !a.configuredCapabilities!.includes(c));
-    if (missing.length) error("provider-missing", `No provider configured for: ${missing.join(", ")}. Add one in the dashboard (Settings → Providers) first.`);
+  if (a?.configuredProviders || a?.configuredCapabilities) {
+    const providers = a.configuredProviders;
+    const usable = (c: string) => (providers ? providers.some((p) => p.capability === c && planAllowsProvider(plan, c, p.kind)) : a.configuredCapabilities!.includes(c));
+    const missing = m.capabilities.filter((c) => c !== "http" && plan.capabilities.includes(c as never) && !usable(c));
+    // Configured, but only through kinds the plan refuses: say which kinds it takes (the platform's wording).
+    const why = missing
+      .filter((c) => providers?.some((p) => p.capability === c))
+      .map((c) => ` The ${plan.name} plan uses ${kindsText(plan.providerKinds[c as keyof PlanRules["providerKinds"]] ?? [])} for ${c}.`)
+      .join("");
+    if (missing.length) error("provider-missing", `No provider configured for: ${missing.join(", ")}. Add one in the dashboard (Settings → Providers) first.${why}`);
   }
   if (a?.exists === false && a.actuatorCount !== undefined && a.actuatorCount >= plan.maxActuators) {
     error("actuator-limit", `The ${plan.name} plan allows ${plan.maxActuators} actuators.`);
@@ -142,6 +154,13 @@ export function platformChecks(input: PlatformCheckInput): PlatformIssue[] {
     }
   }
   return issues;
+}
+
+/** "Telegram or a custom webhook", as the platform names the kinds a plan allows. */
+const KIND_NAMES: Record<string, string> = { telegram: "Telegram", whatsapp: "WhatsApp", slack: "Slack", discord: "Discord", resend: "email (Resend)", "custom-webhook": "a custom webhook" };
+function kindsText(kinds: readonly string[]): string {
+  const names = kinds.map((k) => KIND_NAMES[k] ?? k);
+  return names.length < 2 ? (names[0] ?? "") : `${names.slice(0, -1).join(", ")} or ${names[names.length - 1]}`;
 }
 
 const KEY_TYPES = new Set(["string", "number", "integer", "boolean"]);

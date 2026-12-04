@@ -92,10 +92,13 @@ async function accountFacts(creds: Credentials, name: string, resolved: Resolved
   const facts: AccountFacts = {};
   if (typeof resolved.me?.usage?.deploys === "number") facts.deploysThisMonth = resolved.me.usage.deploys;
   const [providers, detail] = await Promise.allSettled([
-    api<Array<{ capability: string }>>(creds, "/v1/providers"),
+    api<Array<{ capability: string; kind: string }>>(creds, "/v1/providers"),
     api<{ version: number; versions?: Array<{ version: number; code_hash: string }> }>(creds, `/v1/actuators/${encodeURIComponent(name)}`),
   ]);
-  if (providers.status === "fulfilled") facts.configuredCapabilities = [...new Set(providers.value.map((p) => p.capability))];
+  if (providers.status === "fulfilled") {
+    facts.configuredCapabilities = [...new Set(providers.value.map((p) => p.capability))];
+    facts.configuredProviders = providers.value.map((p) => ({ capability: p.capability, kind: p.kind }));
+  }
   else notes.push(`providers: ${(providers.reason as Error).message}`);
   let deployed: Deployed | undefined;
   if (detail.status === "fulfilled") {
