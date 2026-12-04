@@ -141,6 +141,15 @@ export interface WaitForInputOptions {
   maxLength?: number;
   /** Give up after this long and resolve to `null`. Default "7 days". */
   timeout?: Duration;
+  /**
+   * Show the approver the run's input (the arguments the tool was called with, as validated and stored for the
+   * run, secret config values redacted) beside the question. Default `true`. It shows on the signed link's page, in the
+   * dashboard's approvals queue and on the run's page, and in the chat message with the links or buttons (Telegram,
+   * Slack, Discord, a custom webhook, and the owner's email and alert channel with `notify: "owner"`), cut short
+   * where it is long. The input goes wherever the request goes: set `false` for input the approver's chat shouldn't
+   * hold, or that is too large to read. The choice is stored with the request when the wait starts.
+   */
+  showInput?: boolean;
 }
 
 export interface InputResult {
@@ -177,6 +186,15 @@ export interface WaitForApprovalOptions {
   notify?: Notify;
   /** Give up after this long and resolve to `null`. Default "7 days". */
   timeout?: Duration;
+  /**
+   * Show the approver the run's input (the arguments the tool was called with, as validated and stored for the
+   * run, secret config values redacted) beside the message. Default `true`. It shows on the signed link's page, in the
+   * dashboard's approvals queue and on the run's page, and in the chat message with the links or buttons (Telegram,
+   * Slack, Discord, a custom webhook, and the owner's email and alert channel with `notify: "owner"`), cut short
+   * where it is long. The input goes wherever the request goes: set `false` for input the approver's chat shouldn't
+   * hold, or that is too large to read. The choice is stored with the request when the wait starts.
+   */
+  showInput?: boolean;
 }
 
 export interface ApprovalResult {

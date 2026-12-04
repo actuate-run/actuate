@@ -57,6 +57,14 @@ export interface ApprovalPrompt {
   /** When the links stop working, epoch ms. */
   expiresAt: number;
   /**
+   * The run's input as it was validated and stored for the run (secret config values redacted), whole, when the
+   * step shows it (`showInput`, default true). Read by the host from the stored run, never from actuator code, and
+   * set only on Actuate's own notifications like the rest of this object. A provider that renders it shows it beside
+   * the message within its own message limits, cut short with a pointer to the links when it doesn't fit, and never
+   * cuts the links to make room.
+   */
+  input?: Json;
+  /**
    * Present on approvals (never on input) when the runtime made a button nonce for this request: a provider that
    * can take button clicks (Telegram with a webhook secret token, Slack with a signing secret, Discord with a bot
    * token and public key) puts `encodeButtonPayload({ route, nonce, action })` from `@actuate/providers` on its
