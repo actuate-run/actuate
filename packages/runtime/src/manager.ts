@@ -1,5 +1,5 @@
 import { NOTIFY_OWNER, type ApprovalPromptInput, type DbStatement, type ShowInput, type Json, type NotifyOwnerResult, type Row, type SqlValue, type Trigger, type WaitForApprovalOptions } from "@actuate/sdk";
-import { APPROVAL_INPUT_VALUE_CHARS, approvalInputText, approvalInputView, type ApprovalInputView, type InputSchemaShape } from "./approval-input.js";
+import { APPROVAL_INPUT_VALUE_CHARS, approvalInputText, approvalInputView, notInSchemaKeys, type ApprovalInputView, type InputSchemaShape } from "./approval-input.js";
 import { isButtonKind, isButtonNonce, isButtonRoute, newButtonNonce, type ButtonDecision } from "./buttons.js";
 import { keepCodeWellFormed, parseStepErrorInfo,
   fromJson,
@@ -149,11 +149,13 @@ export interface RunManagerOptions {
    */
   secrets?: () => readonly string[];
   /**
-   * The tool's input schema, as the input view needs it: the top-level properties in order, and whether the schema
-   * keeps keys it doesn't declare. With it, the view puts declared keys first and, when the run never receives other
-   * keys (a host that stores the input before the schema strips them, like the hosted platform), lists them apart.
+   * The input schema a run was started with (`inputSchemaShape(jsonSchema)`), as the input view needs it. With it, the
+   * view puts declared keys first at every level it renders and, when the run never receives other keys (a host that
+   * stores the input before the schema strips them, like the hosted platform), lists or marks them apart. Return
+   * `{ note }` instead when the run's schema isn't at hand (a run pinned to an earlier version): the keys are then
+   * shown as stored, in one list, with the note.
    */
-  inputSchema?: () => InputSchemaShape | undefined;
+  inputSchema?: (runId: string) => InputSchemaShape | { note: string } | undefined;
 }
 
 /** Approvals-queue entries per `pendingApprovals()` call that get the input view; the rest carry `inputDeferred`. */
@@ -923,29 +925,28 @@ export class RunManager {
     }
   }
 
-  private inputOptions(): { redact: (s: string) => string; schema?: InputSchemaShape } {
-    const schema = this.options.inputSchema?.();
-    return { redact: (s) => this.redact(s), ...(schema ? { schema } : {}) };
+  private inputOptions(runId: string): { redact: (s: string) => string; schema?: InputSchemaShape; note?: string } {
+    const given = this.options.inputSchema?.(runId);
+    const redact = (s: string) => this.redact(s);
+    if (given && "properties" in given && Array.isArray(given.properties)) return { redact, schema: given };
+    if (given && "note" in given && typeof given.note === "string") return { redact, note: given.note };
+    return { redact };
   }
 
   /** The page's and the queue's view of a wait's run input; undefined with `showInput: false`. */
   private inputView(runId: string, requestJson: string | null): ApprovalInputView | undefined {
     if (this.showInputOf(requestJson) === false) return undefined;
     const stored = this.storedInput(runId);
-    return stored ? approvalInputView(stored.input, this.inputOptions()) : undefined;
+    return stored ? approvalInputView(stored.input, this.inputOptions(runId)) : undefined;
   }
 
   /** A notification's copy of the run's input (`showInput: "notify"`). */
   private notifyInput(runId: string): ApprovalPromptInput | undefined {
     const stored = this.storedInput(runId);
     if (!stored) return undefined;
-    const opts = this.inputOptions();
+    const opts = this.inputOptions(runId);
     const text = approvalInputText(stored.input, opts);
-    const schema = opts.schema;
-    const notInSchema =
-      schema && !schema.additional && stored.input && typeof stored.input === "object" && !Array.isArray(stored.input)
-        ? Object.keys(stored.input).filter((k) => !schema.properties.includes(k)).map((k) => this.redact(k))
-        : [];
+    const notInSchema = notInSchemaKeys(stored.input, opts.schema).map((k) => this.redact(k));
     return {
       text: text ?? "",
       ...(stored.length <= APPROVAL_INPUT_VALUE_CHARS ? { value: this.redact(stored.input) } : {}),

@@ -40,6 +40,12 @@ export interface MessagingSendOptions {
    * message text always carries the same links too, so nothing is lost either way.
    */
   approval?: ApprovalPrompt;
+  /**
+   * `"none"`: nobody the text mentions is notified, where the channel lets the sender decide (Discord: no
+   * `allowed_mentions` at all). Default `"users"`: as before (Discord notifies users the text mentions, never roles or
+   * @everyone). Other channels ignore it. The hosted platform sets it on its alert-channel messages.
+   */
+  mentions?: "users" | "none";
 }
 
 /** A step waiting for a person, as an approval notification describes it to the messaging provider. */

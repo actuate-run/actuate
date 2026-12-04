@@ -24,6 +24,8 @@ export {
   withInputOnPageLine,
   inputSchemaShape,
   NOT_IN_SCHEMA_LABEL,
+  NOT_IN_SCHEMA_MARK,
+  notInSchemaKeys,
   type ApprovalInputView,
   type InputSchemaShape,
 } from "./approval-input.js";

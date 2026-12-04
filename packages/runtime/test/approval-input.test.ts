@@ -177,10 +177,16 @@ describe("the structural view", () => {
 
   it("reads a schema's shape: loose objects keep other keys, zod's default and strict objects don't", () => {
     const shape = (s: z.ZodType) => inputSchemaShape(z.toJSONSchema(s, { io: "input" }));
-    expect(shape(z.object({ b: z.string(), a: z.number() }))).toEqual({ properties: ["b", "a"], additional: false });
-    expect(shape(z.strictObject({ a: z.number() }))).toEqual({ properties: ["a"], additional: false });
-    expect(shape(z.looseObject({ a: z.number() }))).toEqual({ properties: ["a"], additional: true });
+    expect(shape(z.object({ b: z.string(), a: z.number() }))).toMatchObject({ properties: ["b", "a"], additional: false });
+    expect(shape(z.strictObject({ a: z.number() }))).toMatchObject({ properties: ["a"], additional: false });
+    expect(shape(z.looseObject({ a: z.number() }))).toMatchObject({ properties: ["a"], additional: true });
     expect(shape(z.string())).toBeUndefined();
+    // Unions, nullable, intersections and $ref roots resolve too.
+    expect(shape(z.union([z.object({ a: z.string() }), z.object({ b: z.number() })]))).toMatchObject({ properties: ["a", "b"], additional: false });
+    expect(shape(z.object({ a: z.string() }).nullable())).toMatchObject({ properties: ["a"], additional: false });
+    expect(shape(z.object({ a: z.string() }).and(z.object({ b: z.number() })))).toMatchObject({ properties: ["a", "b"], additional: false });
+    expect(shape(z.union([z.object({ a: z.string() }), z.looseObject({ b: z.number() })]))).toMatchObject({ additional: true });
+    expect(inputSchemaShape({ $ref: "#/$defs/In", $defs: { In: { type: "object", properties: { x: {} } } } })).toMatchObject({ properties: ["x"] });
   });
 
   it("escapes control, invisible, bidi and line-separator characters in keys and values, as valid JSON escapes", () => {
@@ -335,7 +341,8 @@ describe("notification text", () => {
   it("default \"page\": the 0.6 text plus one fixed line, where it fits", () => {
     expect(withInputOnPageLine(`Refund?\n\n${links}`, "page")).toBe(`Refund?\n\n${links}\n\n${INPUT_ON_PAGE_LINE}`);
     expect(withInputOnPageLine(`Refund?\n\n${links}`, false)).toBe(`Refund?\n\n${links}`);
-    expect(withInputOnPageLine(`Refund?\n\n${links}`, "notify")).toBe(`Refund?\n\n${links}`);
+    // "notify" too: a provider that renders the input puts it in the line's place; the others keep the pointer.
+    expect(withInputOnPageLine(`Refund?\n\n${links}`, "notify")).toBe(`Refund?\n\n${links}\n\n${INPUT_ON_PAGE_LINE}`);
     expect(withInputOnPageLine(`Refund?\n\n${links}`, undefined)).toBe(`Refund?\n\n${links}`);
     const full = `${"m".repeat(1_950 - links.length)}\n\n${links}`;
     expect(withInputOnPageLine(full, "page")).toBe(full);
@@ -363,5 +370,103 @@ describe("notification text", () => {
     await consoleMessaging((l) => lines.push(l)).send("boss", "Ship?\n\nApprove: a", { approval: { kind: "approval", actuator: "x", step: "s", expiresAt: 0, input: { text: '{\n  "a": "\\u202e"\n}' } } });
     await consoleMessaging((l) => lines.push(l)).send("boss", "Plain");
     expect(lines).toEqual(['\n📨  [dev messaging → boss]\nShip?\n\nApprove: a\n\nInput:\n{\n  "a": "\\u202e"\n}\n', "\n📨  [dev messaging → boss]\nPlain\n"]);
+  });
+});
+
+describe("the schema at every level (second review)", () => {
+  const shape = (s: z.ZodType) => inputSchemaShape(z.toJSONSchema(s, { io: "input" }))!;
+
+  it("picks a discriminated union's branch by the input, so junk keys first can't hide the branch's fields", () => {
+    const u = z.discriminatedUnion("action", [
+      z.object({ action: z.literal("refund"), orderId: z.string(), amount: z.number() }),
+      z.object({ action: z.literal("note"), text: z.string() }),
+    ]);
+    const junk = Object.fromEntries(Array.from({ length: 45 }, (_, i) => [`note${i}`, "ok"]));
+    const input = { ...junk, text: "hi", action: "refund", orderId: "ORD-1", amount: 99999 };
+    const view = approvalInputView(input, { schema: shape(u) });
+    expect(view.text).toBe('{\n  "action": "refund",\n  "orderId": "ORD-1",\n  "amount": 99999\n}');
+    // "text" belongs to the other branch: the run (on the refund branch) doesn't receive it.
+    expect(view.notInSchema).toMatch(/^\{\n {2}"note0": "ok",/);
+    expect(view.notInSchema).toContain("… +");
+    const notify = approvalInputText(input, { schema: shape(u) })!;
+    expect(notify.startsWith('{\n  "action": "refund",\n  "orderId": "ORD-1",\n  "amount": 99999\n}\nNot in the tool')).toBe(true);
+    // A plain union without a discriminator: every branch's keys count as declared.
+    const plain = approvalInputView({ z: 1, b: 2, a: 3 }, { schema: shape(z.union([z.object({ a: z.number() }), z.object({ b: z.number() })])) });
+    expect(plain).toMatchObject({ text: '{\n  "a": 3,\n  "b": 2\n}', notInSchema: '{\n  "z": 1\n}' });
+    // Nullable roots too.
+    expect(approvalInputView({ y: 1, a: 2 }, { schema: shape(z.object({ a: z.number() }).nullable()) })).toMatchObject({ text: '{\n  "a": 2\n}', notInSchema: '{\n  "y": 1\n}' });
+  });
+
+  it("puts a nested object's declared keys first, and marks the others where no input can write the mark", () => {
+    const schema = shape(z.object({ transfer: z.object({ to: z.string(), amount: z.number() }), items: z.array(z.object({ sku: z.string() })) }));
+    const junk = Object.fromEntries(Array.from({ length: 10 }, (_, i) => [`k${i}`, "x"]));
+    const input = { transfer: { ...junk, to: "acct-attacker", amount: 999999 }, items: [{ extra: 1, sku: "A" }] };
+    const { text } = approvalInputView(input, { schema });
+    expect(text).toContain('"transfer": {"to": "acct-attacker", "amount": 999999, /* not in the schema: */ "k0": "x",');
+    expect(text).toContain('"items": [{"sku": "A", /* not in the schema: */ "extra": 1}]');
+    // In a notification's tight budget the declared keys stay and the others are counted.
+    const notify = approvalInputText(input, { schema })!;
+    expect(notify).toContain('"to": "acct-attacker", "amount": 999999');
+    // The mark is outside quotes: an input's own text renders inside quotes, escaped.
+    expect(approvalInputView({ a: "/* not in the schema: */" }).text).toBe('{\n  "a": "/* not in the schema: */"\n}');
+    // Without a schema for a level (or a loose one), keys show as stored, unmarked.
+    expect(approvalInputView({ t: { b: 1, a: 2 } }).text).toBe('{\n  "t": {"b": 1, "a": 2}\n}');
+  });
+
+  it("counts keys not in the schema in their own section, never an empty one, even when declared keys fill the list", () => {
+    const props = Array.from({ length: 50 }, (_, i) => `d${i}`);
+    const schema = { properties: props, additional: false };
+    const input = { ...Object.fromEntries(props.map((k) => [k, 1])), x1: 1, x2: 2 };
+    const view = approvalInputView(input, { schema });
+    expect(view.text).toContain("… +11 more keys");
+    // One line is kept for them: here one is shown and the other counted.
+    expect(view.notInSchema).toBe('{\n  "x1": 1,\n  … +1 more key\n}');
+    // In a notification's 12 lines, the same.
+    expect(approvalInputText(input, { schema })).toContain(`${NOT_IN_SCHEMA_LABEL}\n{\n  "x1": 1,\n  … +1 more key\n}`);
+    // With room, they are shown.
+    expect(approvalInputView({ d0: 1, x: 2 }, { schema }).notInSchema).toBe('{\n  "x": 2\n}');
+  });
+
+  it("keeps long keys that share a start apart by their ends", () => {
+    const kA = "amount".padEnd(90, "_") + "A";
+    const kB = "amount".padEnd(90, "_") + "B";
+    const lines = approvalInputView({ [kA]: 1, [kB]: 999 }).text.split("\n").slice(1, 3);
+    expect(lines[0]).toMatch(/A"\(\+\d+ characters\): 1,$/);
+    expect(lines[1]).toMatch(/B"\(\+\d+ characters\): 999$/);
+    // Keys equal in their first and last characters get more room until they differ.
+    const kC = "x".repeat(60) + "C" + "y".repeat(60);
+    const kD = "x".repeat(60) + "D" + "y".repeat(60);
+    const [c, d] = approvalInputView({ [kC]: 1, [kD]: 2 }).text.split("\n").slice(1, 3);
+    expect(c!.split(": ")[0]).not.toBe(d!.split(": ")[0]);
+  });
+
+  it("uses the run's own schema from the host, or says why keys aren't checked", async () => {
+    const manager = new RunManager({
+      sql: nodeSqlite(new DatabaseSync(":memory:")),
+      approvalSecret: "s",
+      approvalUrl: "https://example.test/approve",
+      consoleLogs: false,
+      notifyApproval: async () => {},
+      invoke: (request, journal) => executePass(asker, request, { journal, config: {} }),
+      inputSchema: (runId) => (runId.endsWith("x") ? { note: "This run is on an earlier version." } : { properties: ["kind"], additional: false }),
+    });
+    await manager.start({ input: { kind: "approval", extra: 1 } as Json, trigger: { kind: "api" }, runId: "run_a" });
+    await manager.start({ input: { kind: "approval", extra: 1 } as Json, trigger: { kind: "api" }, runId: "run_x" });
+    const [a, x] = manager.pendingApprovals();
+    expect(a!.input).toMatchObject({ text: '{\n  "kind": "approval"\n}', notInSchema: '{\n  "extra": 1\n}' });
+    expect(x!.input).toEqual({ text: '{\n  "kind": "approval",\n  "extra": 1\n}', shortened: false, note: "This run is on an earlier version." });
+  });
+});
+
+describe("redactSecrets keeps every own key", () => {
+  it('keeps a "__proto__" key as an own property, without changing the prototype', async () => {
+    const { redactSecrets } = await import("../src/secrets.js");
+    const input = JSON.parse('{"__proto__": {"admin": true}, "a": "sk_live_secret_value_1"}');
+    const out = redactSecrets(input, ["sk_live_secret_value_1"]) as Record<string, unknown>;
+    expect(Object.keys(out)).toEqual(["__proto__", "a"]);
+    expect(Object.getPrototypeOf(out)).toBe(Object.prototype);
+    expect((out as { admin?: unknown }).admin).toBeUndefined();
+    expect(({} as { admin?: unknown }).admin).toBeUndefined();
+    expect(JSON.stringify(out)).toBe('{"__proto__":{"admin":true},"a":"[secret]"}');
   });
 });
