@@ -211,7 +211,8 @@ export const discord: ProviderDefinition<DiscordCredentials, "messaging"> = {
         content = withInput.text;
         const mentioned = [...new Set([...before.matchAll(/<@!?(\d{5,25})>/g)].map((m) => m[1]!))].slice(0, 100);
         // Never ping @everyone or roles from automation.
-        const message = { content, allowed_mentions: content === before ? { parse: ["users"] } : { parse: [], users: mentioned } };
+        const allowed = options?.mentions === "none" ? { parse: [] } : content === before ? { parse: ["users"] } : { parse: [], users: mentioned };
+        const message = { content, allowed_mentions: allowed };
         const channel = (to ?? "").trim() || credentials.defaultChannel;
         const viaBot = Boolean(credentials.botToken && channel);
         // Interactive buttons only from the bot (channel webhooks can't send them) and only when clicks can reach us.

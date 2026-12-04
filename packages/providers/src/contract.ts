@@ -303,8 +303,16 @@ export function clickOutcomeText(outcome: ClickOutcome): string {
 
 const LINK_LINE = /^\s*(?:approve|reject|answer)\s*:\s*<?https?:\/\//i;
 const TOKEN_URL = /https?:\/\/\S*[?&]token=/i;
-/** The line a notification carries with the default `showInput: "page"` (the runtime's INPUT_ON_PAGE_LINE). */
-const INPUT_ON_PAGE_LINE = "Open the link to see the input the tool was called with.";
+/**
+ * The line a notification carries where it doesn't show the input (the runtime's INPUT_ON_PAGE_LINE): always with
+ * `showInput: "page"`, and with `"notify"` until a provider that renders the input puts the input in its place.
+ */
+export const INPUT_ON_PAGE_LINE = "Open the link to see the input the tool was called with.";
+
+/** `text` without the trailing {@link INPUT_ON_PAGE_LINE}, for a provider that shows the input in its place. */
+export function withoutInputOnPageLine(text: string): string {
+  return text.endsWith(`\n\n${INPUT_ON_PAGE_LINE}`) ? text.slice(0, -(INPUT_ON_PAGE_LINE.length + 2)) : text;
+}
 
 /**
  * The message text without the lines that carry signed links ("Approve: https://...", "Reject: ...",

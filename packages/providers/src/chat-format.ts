@@ -1,3 +1,5 @@
+import { withoutInputOnPageLine } from "./contract.js";
+
 /** Convert the small HTML subset `messaging.send` accepts into chat markup. */
 
 const decode = (s: string) => s.replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&quot;/g, '"').replace(/&#39;/g, "'").replace(/&amp;/g, "&");
@@ -85,14 +87,17 @@ export function appendApprovalInput(
 ): { text: string; input?: { offset: number; length: number } } {
   const shown = promptInputText(approval);
   if (shown === null) return { text };
-  const room = opts.maxLength - text.length - 2;
+  // The "open the link" line the notifier added stands in for the input: the input takes its place when it fits.
+  const base = withoutInputOnPageLine(text);
+  const room = opts.maxLength - base.length - 2;
   if (shown) {
     const body = opts.fence ? fenceSafe(shown) : shown;
     const head = opts.fence ? "Input:\n```\n" : "Input:\n";
     const block = `${head}${body}${opts.fence ? "\n```" : ""}`;
-    if (block.length <= room) return { text: `${text}\n\n${block}`, input: { offset: text.length + 2 + head.length, length: body.length } };
+    if (block.length <= room) return { text: `${base}\n\n${block}`, input: { offset: base.length + 2 + head.length, length: body.length } };
   }
-  return INPUT_TOO_LONG_LINE.length <= room ? { text: `${text}\n\n${INPUT_TOO_LONG_LINE}` } : { text };
+  if (base !== text) return { text };
+  return INPUT_TOO_LONG_LINE.length <= room ? { text: `${base}\n\n${INPUT_TOO_LONG_LINE}` } : { text };
 }
 
 /**

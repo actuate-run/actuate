@@ -222,3 +222,40 @@ describe("custom webhook", () => {
     expect(() => customWebhook.parseCredentials({ url: URL_, format: "template", template: '{"i":{{input}}}' })).toThrow(/each placeholder inside a JSON string/);
   });
 });
+
+describe('"notify" without a rendered input still points to the link', () => {
+  const LINE = "Open the link to see the input the tool was called with.";
+  const withLine = `${TEXT}\n\n${LINE}`;
+
+  it("Telegram and Discord put the input in the line's place; with no room the line stays", () => {
+    const shown = appendApprovalInput(withLine, prompt('{\n  "a": 1\n}'), { maxLength: 4096 });
+    expect(shown.text).toBe(`${TEXT}\n\nInput:\n{\n  "a": 1\n}`);
+    expect(appendApprovalInput(withLine, prompt("x".repeat(500)), { maxLength: withLine.length + 20 }).text).toBe(withLine);
+    expect(appendApprovalInput(withLine, prompt(""), { maxLength: 4096 }).text).toBe(withLine);
+  });
+
+  it("Slack's text keeps the line (it goes alone if Slack refuses the blocks); the blocks show the input instead", async () => {
+    const creds = slack.parseCredentials({ botToken: "xoxb-1-2-abc" });
+    const { fetch, calls } = mockFetch(json({ ok: false, error: "invalid_blocks" }), json({ ok: true, channel: "C01", ts: "1.2" }));
+    await slack.create(creds, context(fetch)).send("C01", withLine, { approval: prompt(HOSTILE) });
+    const [first, alone] = calls.map((c) => JSON.parse(c.body));
+    expect(first.text.endsWith(LINE)).toBe(true);
+    const sectionText = first.blocks.filter((b: { type: string }) => b.type === "section").map((b: { text: { text: string } }) => b.text.text).join("\n");
+    expect(sectionText).not.toContain(LINE);
+    expect(first.blocks.some((b: { block_id?: string }) => b.block_id === "actuate_input")).toBe(true);
+    expect(alone.blocks).toBeUndefined();
+    expect(alone.text.endsWith(LINE)).toBe(true);
+  });
+});
+
+describe('mentions: "none"', () => {
+  it("makes Discord notify nobody; other channels ignore it", async () => {
+    const creds = discord.parseCredentials({ botToken: "bot.token" });
+    const { fetch, calls } = mockFetch(json({ id: "1" }));
+    await discord.create(creds, context(fetch)).send("1100000000000000000", "<@222222222222222222> failed", { mentions: "none" });
+    expect(JSON.parse(calls[0]!.body).allowed_mentions).toEqual({ parse: [] });
+    const t = mockFetch(json({ ok: true, result: { message_id: 1 } }));
+    await telegram.create(telegram.parseCredentials({ botToken: "123456:ABC-DEF1234ghIkl-zyx57W2v1u123ew11" }), context(t.fetch)).send("1", "@alice hi", { mentions: "none" });
+    expect(JSON.parse(t.calls[0]!.body)).toEqual({ chat_id: "1", text: "@alice hi" });
+  });
+});

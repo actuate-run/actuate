@@ -17,6 +17,7 @@ import {
   parseButtonPayload,
   textReply,
   timingSafeEqual,
+  withoutInputOnPageLine,
   type ApproverRules,
   type ButtonClick,
   type ClickOutcome,
@@ -148,7 +149,9 @@ export function slackApprovalBlocks(body: string, approval: ApprovalPrompt, inte
     const reject = approval.rejectUrl ? button("Reject", SLACK_ACTION_IDS.rejectLink, { url: approval.rejectUrl, style: "danger" }) : null;
     for (const b of [approve, reject]) if (b) elements.push(b);
   }
-  const blocks = sections(body, SLACK_MAX_BLOCKS - input.length - (elements.length ? 1 : 0));
+  // With the input in its block, the text's "open the link" line (kept in `text`, for when the blocks are refused) goes.
+  const shownBody = input.length ? withoutInputOnPageLine(body) : body;
+  const blocks = sections(shownBody, SLACK_MAX_BLOCKS - input.length - (elements.length ? 1 : 0));
   // The links (in the text sections) first, the input after them, then the buttons.
   blocks.push(...input);
   if (elements.length) blocks.push({ type: "actions", block_id: "actuate_approval", elements });
