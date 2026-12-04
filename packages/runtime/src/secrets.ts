@@ -283,7 +283,9 @@ export function redactSecrets<T>(value: T, secrets: readonly string[]): T {
     if (Array.isArray(v)) return v.map((item) => copy(item, depth + 1));
     if (isPlain(v)) {
       const out: Record<string, unknown> = {};
-      for (const [key, item] of Object.entries(v)) out[text(key)] = copy(item, depth + 1);
+      // defineProperty, not assignment: a "__proto__" key stays an own property (assigning it would call the
+      // prototype setter and drop the key, or change the copy's prototype).
+      for (const [key, item] of Object.entries(v)) Object.defineProperty(out, text(key), { value: copy(item, depth + 1), enumerable: true, writable: true, configurable: true });
       return out;
     }
     return v;
