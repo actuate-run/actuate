@@ -43,6 +43,9 @@ describe("testActuator", () => {
     const run = await t.start(order);
     expect(run.status).toBe("WAITING");
     expect(t.approvals[0]).toMatchObject({ notify: "mgr", message: "Refund 20?", kind: "approval" });
+    // What the approver is shown beside the message: the run's input, as stored.
+    expect(t.approvals[0]!.input).toEqual(order);
+    expect(t.pending()[0]!.input).toEqual({ text: JSON.stringify(order, null, 2), omitted: 0 });
     await t.approve();
     expect(t.run(run.runId)).toMatchObject({ status: "COMPLETED", output: { status: "REFUNDED", refundId: "refund-1" }, passes: 2 });
     expect(t.refunds).toEqual([{ billId: "bill-9", amount: 20, idempotencyKey: `${run.runId}:refund` }]);

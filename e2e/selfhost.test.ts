@@ -188,6 +188,39 @@ describe("self-hosted runtime on workerd", () => {
     expect(second.status).toBe(410);
   });
 
+  it("shows the approver the run's input on the link's page, secrets redacted, cut when long, and not with showInput: false", async () => {
+    const pageFor = async (input: { name: string; mode: string }, step = "ok") => {
+      const started = await call("/run", { headers: auth, json: input });
+      const links = (await call(`/runs/${started.body.runId}/approvals/${step}/links`, { headers: auth })).body;
+      const page = await call(`/approve?token=${new URL(links.approveUrl ?? links.answerUrl).searchParams.get("token")}`);
+      return { runId: started.body.runId as string, page: page.body as string };
+    };
+    // The secret config value in the input is redacted; the rest is pretty-printed and HTML-escaped.
+    const secret = await pageFor({ name: "sk_e2e_secret_value <b>", mode: "approval" });
+    expect(secret.page).toContain('<pre class="input">{\n  &quot;name&quot;: &quot;[secret] &lt;b&gt;&quot;,\n  &quot;mode&quot;: &quot;approval&quot;\n}</pre>');
+    expect(secret.page).not.toContain("sk_e2e_secret_value");
+    expect(secret.page).toContain("Approve?");
+    // The approvals queue (owner only) carries the same view; the agent's run read gains nothing.
+    const queued = (await call("/approvals", { headers: auth })).body.find((a: any) => a.runId === secret.runId);
+    expect(queued.input).toEqual({ text: '{\n  "name": "[secret] <b>",\n  "mode": "approval"\n}', omitted: 0 });
+    const asAgent = (await call(`/runs/${secret.runId}`, { headers: agentAuth })).body;
+    expect(asAgent.steps.find((s: any) => s.name === "ok").output).toEqual({ message: "Approve?" });
+    expect(JSON.stringify(asAgent)).not.toMatch(/omitted|sk_e2e_secret_value/);
+    // A question's page too.
+    const asked = await pageFor({ name: "Asked", mode: "ask" }, "why");
+    expect(asked.page).toContain("&quot;name&quot;: &quot;Asked&quot;");
+    // Long: cut at 4,000 characters, saying how many more there are.
+    const long = await pageFor({ name: "y".repeat(6_000), mode: "approval" });
+    expect(long.page).toMatch(/…and 2,0\d\d more characters, not shown here\. The whole input is on the run's page\./);
+    expect(long.page).not.toContain("y".repeat(4_000));
+    // showInput: false: the message alone, as before.
+    const hidden = await pageFor({ name: "Hidden Person", mode: "private" });
+    expect(hidden.page).toContain("Approve the private one?");
+    expect(hidden.page).not.toContain("Hidden Person");
+    expect(hidden.page).not.toContain('class="input"');
+    for (const runId of [secret.runId, asked.runId, long.runId, hidden.runId]) await call(`/runs/${runId}/cancel`, { headers: auth, method: "POST" });
+  });
+
   it("answers a waitForInput step through the owner route", async () => {
     const started = await call("/run", { headers: auth, json: { name: "Mei", mode: "ask" } });
     expect((await call(`/runs/${started.body.runId}/inputs/why`, { json: { text: "x" } })).status).toBe(401);

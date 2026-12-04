@@ -8,6 +8,7 @@ export * from "./buttons.js";
 export * from "./node-sqlite.js";
 export { collectSecrets, redactSecrets, secretFields, secretPaths, omitSecrets, mergeSecrets, SECRET_PLACEHOLDER, MIN_SECRET_LENGTH } from "./secrets.js";
 export { approvalPage, toCsv, type LinkInfo } from "./http-util.js";
+export { approvalInputView, approvalInputLines, approvalMessageText, cutText, APPROVAL_INPUT_MAX_CHARS, APPROVAL_INPUT_CHAT_CHARS, type ApprovalInputView } from "./approval-input.js";
 export { describeJsonError } from "./json-error.js";
 export { tokenizeSql, checkActuatorSql, MAX_SQL_PARAM_BYTES, type SqlToken } from "./sql-guard.js";
 export { meteredNodeSqlite, type StatementCost, type MeteredNodeSqliteOptions } from "./node-sqlite-meter.js";

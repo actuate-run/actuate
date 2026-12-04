@@ -1,11 +1,25 @@
 import type { Row } from "@actuate/sdk";
+import type { ApprovalInputView } from "./approval-input.js";
 
 const escapeHtml = (s: string) =>
   s.replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]!);
 
+/** `input`: the run's input as the page shows it (redacted, then cut short), absent with `showInput: false`. */
 export type LinkInfo =
-  | { kind: "approval"; step: string; approve: boolean; message: string | null }
-  | { kind: "input"; step: string; prompt: string; initial: string | null; maxLength: number };
+  | { kind: "approval"; step: string; approve: boolean; message: string | null; input?: ApprovalInputView }
+  | { kind: "input"; step: string; prompt: string; initial: string | null; maxLength: number; input?: ApprovalInputView };
+
+/**
+ * The run's input under the message: what the run will act on, which the message (the actuator's own words, maybe
+ * built from a model's text) may not say. HTML-escaped; `omitted` says how much was cut.
+ */
+function inputBlock(input: ApprovalInputView | undefined): string {
+  if (!input || typeof input.text !== "string") return "";
+  const omitted = Number(input.omitted) > 0 ? Math.floor(Number(input.omitted)) : 0;
+  return `<p class="label">The input this run was called with</p>
+<pre class="input">${escapeHtml(input.text)}${omitted ? "\n…" : ""}</pre>
+${omitted ? `<p class="hint">…and ${omitted.toLocaleString("en")} more characters, not shown here. The whole input is on the run's page.</p>\n` : ""}`;
+}
 
 /**
  * The page behind a signed link. GET renders a form and only POST acts, so
@@ -20,7 +34,7 @@ export function approvalPage(actuator: string, token: string, info: LinkInfo | n
     body = `<h1>Link expired</h1><p>This link is invalid, has expired, or was already used.</p>`;
   } else if (info.kind === "input") {
     body = `<h1>${escapeHtml(actuator)}</h1><p class="q">${escapeHtml(info.prompt)}</p>
-<form method="post"><input type="hidden" name="token" value="${escapeHtml(token)}">
+${inputBlock(info.input)}<form method="post"><input type="hidden" name="token" value="${escapeHtml(token)}">
 <label for="text">Your answer</label>
 <textarea id="text" name="text" rows="6" maxlength="${info.maxLength}" required>${escapeHtml(info.initial ?? "")}</textarea>
 <label for="by">Your name (optional)</label>
@@ -30,7 +44,7 @@ export function approvalPage(actuator: string, token: string, info: LinkInfo | n
     const verb = info.approve ? "Approve" : "Reject";
     body = `<h1>${verb} “${escapeHtml(info.step)}”</h1>
 ${info.message ? `<p class="q">${escapeHtml(info.message)}</p>` : ""}<p>For <strong>${escapeHtml(actuator)}</strong>.</p>
-<form method="post"><input type="hidden" name="token" value="${escapeHtml(token)}">
+${inputBlock(info.input)}<form method="post"><input type="hidden" name="token" value="${escapeHtml(token)}">
 <label for="note">Note (optional)</label>
 <textarea id="note" name="note" rows="3" maxlength="2000"></textarea>
 <label for="by">Your name (optional)</label>
@@ -41,11 +55,13 @@ ${info.message ? `<p class="q">${escapeHtml(info.message)}</p>` : ""}<p>For <str
 <meta name="robots" content="noindex"><meta name="referrer" content="no-referrer"><title>${escapeHtml(actuator)}</title>
 <style>body{font:16px/1.5 system-ui,sans-serif;max-width:34rem;margin:12vh auto;padding:0 1rem;color:#141413;background:#fafaf8}
 h1{font-size:1.4rem;margin:0 0 .75rem}.q{padding:.75rem 1rem;border-left:3px solid #c2410c;background:#f2f0ec;border-radius:.4rem;white-space:pre-wrap}
-label{display:block;margin:1rem 0 .35rem;font-size:.9rem;color:#5c5a55}
+label,.label{display:block;margin:1rem 0 .35rem;font-size:.9rem;color:#5c5a55}
+pre.input{margin:0;padding:.75rem 1rem;border:1px solid #d8d5cf;border-radius:.4rem;background:#fff;font:13px/1.45 ui-monospace,SFMono-Regular,Menlo,monospace;white-space:pre-wrap;overflow-wrap:anywhere;max-height:24rem;overflow:auto}
+.hint{margin:.35rem 0 0;font-size:.85rem;color:#5c5a55}
 textarea,input#by{width:100%;box-sizing:border-box;font:inherit;padding:.6rem;border:1px solid #d8d5cf;border-radius:.5rem;background:#fff;color:inherit}
 button{margin-top:1rem;font:inherit;padding:.6rem 1.4rem;border-radius:.5rem;border:0;background:#141413;color:#fff;cursor:pointer}
 button.reject{background:#b42318}
-@media (prefers-color-scheme:dark){body{background:#121211;color:#eeece8}.q{background:#1d1c1a}textarea,input#by{background:#1a1918;border-color:#3a3835}button{background:#eeece8;color:#141413}button.reject{background:#f97066;color:#141413}label{color:#a8a59e}}</style></head>
+@media (prefers-color-scheme:dark){body{background:#121211;color:#eeece8}.q{background:#1d1c1a}textarea,input#by,pre.input{background:#1a1918;border-color:#3a3835}button{background:#eeece8;color:#141413}button.reject{background:#f97066;color:#141413}label,.label,.hint{color:#a8a59e}}</style></head>
 <body>${body}</body></html>`;
 }
 

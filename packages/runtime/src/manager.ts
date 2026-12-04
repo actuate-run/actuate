@@ -1,4 +1,5 @@
 import { NOTIFY_OWNER, type DbStatement, type Json, type NotifyOwnerResult, type Row, type SqlValue, type Trigger, type WaitForApprovalOptions } from "@actuate/sdk";
+import { approvalInputView, type ApprovalInputView } from "./approval-input.js";
 import { isButtonKind, isButtonNonce, isButtonRoute, newButtonNonce, type ButtonDecision } from "./buttons.js";
 import { keepCodeWellFormed, parseStepErrorInfo,
   fromJson,
@@ -69,6 +70,14 @@ export interface ApprovalRequest {
   rejectUrl?: string;
   answerUrl?: string;
   expiresAt: number;
+  /**
+   * The run's input as stored for the run, secret config values redacted, whole: present unless the step was written
+   * with `showInput: false`. The manager reads it from `_actuate_runs` and the waiting step's stored request, never
+   * from what the pass passed, so the actuator (on the platform, an untrusted isolate) can't change what the approver
+   * sees. Show it beside `message` (`MessagingSendOptions.approval.input`), cut short to fit the message: see
+   * `approvalInputLines`.
+   */
+  input?: Json;
   /**
    * Approvals with a `notify` other than "owner", when the manager has a `buttonRoute`: the button nonce, for
    * `MessagingSendOptions.approval.buttons`. Only the messaging send may carry it: never log it or show it to the
@@ -550,8 +559,8 @@ export class RunManager {
 
   /** What a signed link is for, to render its page. Null when invalid, expired or already used. */
   async describeLink(token: string): Promise<
-    | { kind: "approval"; step: string; approve: boolean; message: string | null }
-    | { kind: "input"; step: string; prompt: string; initial: string | null; maxLength: number }
+    | { kind: "approval"; step: string; approve: boolean; message: string | null; input?: ApprovalInputView }
+    | { kind: "input"; step: string; prompt: string; initial: string | null; maxLength: number; input?: ApprovalInputView }
     | null
   > {
     const claims = await verifyApproval(this.options.approvalSecret, token, this.now());
@@ -562,11 +571,22 @@ export class RunManager {
     )[0];
     if (!row) return null;
     const data = this.redact(fromJson<Record<string, unknown>>(row.output_json as string) ?? {});
+    const shown = () => {
+      const input = this.waitInput(claims.r, row.output_json as string | null);
+      return input === undefined ? {} : { input: approvalInputView(input) };
+    };
     if (row.status === "WAITING_INPUT" && claims.d === 2) {
-      return { kind: "input", step: claims.s, prompt: String(data.prompt ?? ""), initial: (data.initial as string | null) ?? null, maxLength: Number(data.maxLength ?? 4_000) };
+      return {
+        kind: "input",
+        step: claims.s,
+        prompt: String(data.prompt ?? ""),
+        initial: (data.initial as string | null) ?? null,
+        maxLength: Number(data.maxLength ?? 4_000),
+        ...shown(),
+      };
     }
     if (row.status === "WAITING_APPROVAL" && claims.d !== 2) {
-      return { kind: "approval", step: claims.s, approve: claims.d === 1, message: (data.message as string | null) ?? null };
+      return { kind: "approval", step: claims.s, approve: claims.d === 1, message: (data.message as string | null) ?? null, ...shown() };
     }
     return null;
   }
@@ -824,6 +844,12 @@ export class RunManager {
       ...(notify.to ? { notify: notify.to } : {}),
       ...(notify.channel ? { channel: notify.channel } : {}),
     };
+    // The run's input, from the stored run and the request the step stored, not from `opts` (the pass's word).
+    const waiting = this.sql.exec(`SELECT status, output_json FROM _actuate_steps WHERE run_id = ? AND step_name = ?`, [runId, step])[0];
+    if (waiting && waiting.status === (kind === "input" ? "WAITING_INPUT" : "WAITING_APPROVAL")) {
+      const input = this.waitInput(runId, waiting.output_json as string | null);
+      if (input !== undefined) request.input = input;
+    }
     // Approve and Reject buttons, for a request that goes out: a random single-use nonce, kept here and handed to
     // the notifier only. Questions (kind "input") get no nonce: their button is the answer link.
     // Not for the owner: "owner" never goes through a messaging provider that could show buttons.
@@ -855,6 +881,24 @@ export class RunManager {
         error: withoutLinks(err instanceof Error ? err.message : String(err), request),
       });
     }
+  }
+
+  /**
+   * The run's input, redacted, for a person deciding one of its waits; undefined when the wait's stored request
+   * (`output_json` of its WAITING_APPROVAL or WAITING_INPUT row) says `showInput: false`. A request stored by 0.6 says
+   * nothing and shows it, the default.
+   */
+  private waitInput(runId: string, requestJson: string | null): Json | undefined {
+    let request: { showInput?: unknown } | null = null;
+    try {
+      request = fromJson<{ showInput?: unknown } | null>(requestJson);
+    } catch {
+      // not JSON: show the input, as for a request that says nothing
+    }
+    if (request && typeof request === "object" && request.showInput === false) return undefined;
+    const run = this.sql.exec(`SELECT input_json FROM _actuate_runs WHERE run_id = ?`, [runId])[0];
+    if (!run) return undefined;
+    return this.redact(fromJson<Json>((run.input_json as string | null) ?? null));
   }
 
   // ---------------------------------------------------------------- reads
@@ -920,6 +964,8 @@ export class RunManager {
     /** Input only: the pre-filled draft and the longest answer accepted. */
     initial?: string | null;
     maxLength?: number;
+    /** The run's input, pretty-printed and cut short (redacted first), unless the step was written with `showInput: false`. */
+    input?: ApprovalInputView;
     expiresAt: number | null;
     since: number;
   }> {
@@ -938,6 +984,10 @@ export class RunManager {
           return r.status === "WAITING_INPUT"
             ? { message: d?.prompt ?? null, initial: d?.initial ?? null, maxLength: d?.maxLength ?? 4_000 }
             : { message: d?.message ?? null };
+        })(),
+        ...(() => {
+          const input = this.waitInput(String(r.run_id), (r.output_json as string | null) ?? null);
+          return input === undefined ? {} : { input: approvalInputView(input) };
         })(),
         expiresAt: (r.wake_at as number | null) ?? null,
         since: Number(r.updated_at),

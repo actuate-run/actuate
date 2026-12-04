@@ -22,6 +22,7 @@ import { collectSecrets, mergeSecrets, redactSecrets } from "./secrets.js";
 import { deriveInputKey } from "./run-key.js";
 import { durableObjectSql } from "./sql.js";
 import { approvalPage, toCsv } from "./http-util.js";
+import { approvalMessageText } from "./approval-input.js";
 
 export interface RuntimeEnv {
   ACTUATOR: DurableObjectNamespace;
@@ -173,6 +174,7 @@ function approvalPrompt(req: ApprovalRequest, actuatorName: string): ApprovalPro
     ...(req.message !== undefined ? { message: req.message } : {}),
     ...(req.kind === "input" ? { answerUrl: req.answerUrl! } : { approveUrl: req.approveUrl!, rejectUrl: req.rejectUrl! }),
     expiresAt: req.expiresAt,
+    ...(req.input !== undefined ? { input: req.input } : {}),
     ...(req.buttons ? { buttons: req.buttons } : {}),
   };
 }
@@ -307,9 +309,9 @@ export function createRuntime<E extends RuntimeEnv = RuntimeEnv>(actuator: Actua
       const message = req.message ?? (req.kind === "input" ? `${actuator.name} needs your input` : `Approval needed: ${actuator.name} / ${req.step}`);
       const subject = req.kind === "input" ? `Input needed: ${actuator.name}` : `Approval needed: ${actuator.name}`;
       if (req.notify === NOTIFY_OWNER) {
-        // Reserved: never a messaging recipient. The message is cut, never the links, to fit a notifyOwner text.
-        const room = NOTIFY_OWNER_MAX_TEXT - links.length - 2;
-        const text = `${message.length > room ? `${message.slice(0, Math.max(room - 1, 0))}…` : message}\n\n${links}`;
+        // Reserved: never a messaging recipient. The message (and the input, which the manager redacted) are cut,
+        // never the links, to fit a notifyOwner text.
+        const text = approvalMessageText({ message, links, ...(req.input !== undefined ? { input: req.input } : {}) }, NOTIFY_OWNER_MAX_TEXT);
         const owner = this.getOwner().owner;
         if (owner) {
           return owner.notify({ text, subject, runId: req.runId, actuator: actuator.name, idempotencyKey: `approval:${req.runId}:${req.step}` });

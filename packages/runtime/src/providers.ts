@@ -1,3 +1,4 @@
+import { APPROVAL_INPUT_CHAT_CHARS, approvalInputLines } from "./approval-input.js";
 import type { Bill, CreateBillRequest, HttpProvider, MessageReceipt, MessagingProvider, OwnerNotifier, PaymentProvider, Providers } from "@actuate/sdk";
 
 /**
@@ -48,7 +49,9 @@ export function consoleMessaging(log: (line: string) => void = console.log): Mes
   return {
     async send(to, text, options): Promise<MessageReceipt> {
       const id = `dev-msg-${++n}`;
-      log(`\n📨  [dev messaging → ${to}${options?.channel ? ` via ${options.channel}` : ""}]\n${text}\n`);
+      // An approval notification's input, as a chat provider would show it beside the message (redacted already).
+      const input = options?.approval?.input !== undefined ? `\n${approvalInputLines(options.approval.input, APPROVAL_INPUT_CHAT_CHARS + 120)}` : "";
+      log(`\n📨  [dev messaging → ${to}${options?.channel ? ` via ${options.channel}` : ""}]\n${text}${input}\n`);
       return { id, channel: options?.channel ?? "console" };
     },
   };

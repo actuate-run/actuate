@@ -128,8 +128,15 @@ describe("actuate dev --no-guards", () => {
     const run = await dev.call("/run", { mode: "ask-owner" });
     expect(run).toMatchObject({ status: "WAITING" });
     for (let i = 0; i < 50 && !dev.output.text.includes("Ship it?"); i++) await new Promise((r) => setTimeout(r, 50));
-    expect(dev.output.text).toMatch(/📣 {2}\[owner notification: Approval needed: e2e_guarded\]\nShip it\? \(\[secret\]\)\n\nApprove: http:\/\/localhost\/approve\?token=\S+\nReject: http:\/\/localhost\/approve\?token=\S+\n/);
+    // The run's input (compact, one line) between the message and the links.
+    expect(dev.output.text).toMatch(
+      /📣 {2}\[owner notification: Approval needed: e2e_guarded\]\nShip it\? \(\[secret\]\)\n\nInput: \{"mode":"ask-owner"\}\n\nApprove: http:\/\/localhost\/approve\?token=\S+\nReject: http:\/\/localhost\/approve\?token=\S+\n/,
+    );
     expect(dev.output.text).not.toContain("sk_dev_secret_value");
+    // The link's page, from the runtime under actuate dev, shows the input too.
+    const approve = /Approve: (http:\/\/localhost\/approve\?token=\S+)\n/.exec(dev.output.text)![1]!;
+    const page = await (await dev.mf.dispatchFetch(approve)).text();
+    expect(page).toContain(`<pre class="input">{\n  &quot;mode&quot;: &quot;ask-owner&quot;\n}</pre>`);
     const read = await dev.call(`/runs/${run.runId}`);
     expect(read.logs.map((l: { level: string }) => l.level)).toEqual(["info"]); // sent: no warning
     expect(JSON.stringify(read)).not.toContain("token=");
