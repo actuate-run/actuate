@@ -3,9 +3,13 @@ import { defineActuator, z, type InboundMessage } from "@actuate/sdk";
 export default defineActuator({
   name: "reply",
   description: "E2E fixture: ask over a custom webhook and wait for the endpoint's reply.",
-  input: z.object({ to: z.string(), mode: z.enum(["reply", "approve", "ask", "fake"]).default("reply") }),
+  input: z.object({ to: z.string(), mode: z.enum(["reply", "approve", "ask", "fake", "notify"]).default("reply") }),
   capabilities: ["messaging"],
   async run(ctx, input) {
+    if (input.mode === "notify") {
+      const decision = await ctx.step.waitForApproval("ok", { message: "Refund RM 20?", notify: input.to, showInput: "notify" });
+      return { approved: decision?.approved ?? null };
+    }
     if (input.mode === "approve") {
       const decision = await ctx.step.waitForApproval("ok", { message: "Refund RM 20?", notify: input.to });
       return { approved: decision?.approved ?? null };

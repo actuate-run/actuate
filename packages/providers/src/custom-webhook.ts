@@ -15,7 +15,7 @@ import {
   type ProviderReply,
 } from "./contract.js";
 import type { ApprovalPrompt, InboundMessage, MessagingProvider } from "@actuate/sdk";
-import { APPROVAL_INPUT_MAX_CHARS, cutText, inputJson } from "./chat-format.js";
+import { APPROVAL_INPUT_VALUE_CHARS, INPUT_TOO_LONG_LINE, escapeInvisibleText, promptInputText } from "./chat-format.js";
 import { signStandardWebhook, standardWebhookKey, verifyStandardWebhook } from "./standard-webhooks.js";
 import { describeErrorBody, htmlToText, idempotencyNonce, messageEvent, optionalString, parseWith, ProviderApiError } from "./util.js";
 
@@ -44,7 +44,7 @@ export const CUSTOM_WEBHOOK_FORMATS = ["standard", "text", "template"] as const;
 export type CustomWebhookFormat = (typeof CUSTOM_WEBHOOK_FORMATS)[number];
 // The approval ones are filled on approval and input notifications (MessagingSendOptions.approval) and empty otherwise;
 // approvePayload and rejectPayload only on approvals that can be decided by POSTing to the reply URL (see decideOf).
-// input: the run's input as compact JSON (cut at APPROVAL_INPUT_MAX_CHARS), on approval and input requests that show it.
+// input: the run's input as the runtime renders it for a message (approval.input.text), on requests with showInput: "notify".
 const PLACEHOLDERS = ["text", "html", "subject", "to", "id", "replyUrl", "approveUrl", "rejectUrl", "answerUrl", "expiresAt", "approvePayload", "rejectPayload", "input"] as const;
 type Placeholder = (typeof PLACEHOLDERS)[number];
 const PLACEHOLDER = /\{\{([^{}]*)\}\}/g;
@@ -329,7 +329,7 @@ export const customWebhook: ProviderDefinition<CustomWebhookCredentials, "messag
           expiresAt: approval?.expiresAt ?? "",
           approvePayload: decide?.approve ?? "",
           rejectPayload: decide?.reject ?? "",
-          input: approval && "input" in approval ? inputText(approval) : "",
+          input: approval?.input ? approval.input.text || INPUT_TOO_LONG_LINE : "",
         });
         const headers = new Headers();
         let body: string;
@@ -354,6 +354,8 @@ export const customWebhook: ProviderDefinition<CustomWebhookCredentials, "messag
             ...(replyUrl ? { replyUrl } : {}),
             ...(approval ? { approval } : {}),
           });
+          // Control and invisible characters (U+2028, bidi overrides, zero-width) as \uXXXX: still the same JSON.
+          if (approval?.input) body = escapeInvisibleJson(body);
           headers.set("content-type", "application/json");
         }
         for (const [name, value] of extraHeaders) headers.set(name, value);
@@ -502,26 +504,31 @@ function decideOf(prompt: ApprovalPrompt | undefined, replyUrl: string): { appro
 }
 
 /** The approval as the standard body carries it (`expiresAt` as ISO 8601), or undefined for an ordinary send. */
-type StandardApproval = Omit<ApprovalPrompt, "expiresAt" | "buttons"> & {
+type StandardApproval = Omit<ApprovalPrompt, "expiresAt" | "buttons" | "input"> & {
   expiresAt: string;
   decide?: { approve: string; reject: string; url: string };
-  /** With `input`: it was longer than APPROVAL_INPUT_MAX_CHARS characters of JSON, so `input` holds that many, as a string. */
-  inputTruncated?: true;
+  input?: { text: string; value?: unknown; notInSchema?: string[] };
 };
 
-/** `{{input}}`: the input's JSON, cut short when the standard body's was. */
-function inputText(approval: StandardApproval): string {
-  return approval.inputTruncated ? String(approval.input) : inputJson(approval.input);
-}
-
 /**
- * The input as the standard body carries it: the value itself, or the first APPROVAL_INPUT_MAX_CHARS characters of its
- * JSON (a string, with `inputTruncated`) when longer, cut where no surrogate pair is split. The host redacted it.
+ * The input as the standard body carries it (showInput: "notify"): `text`, the runtime's view for a message (every
+ * top-level key, values shortened, invisible characters escaped), `value`, the whole input when its JSON is at most
+ * APPROVAL_INPUT_VALUE_CHARS characters (never a cut prefix), and `notInSchema`, keys the run doesn't receive. The host
+ * redacted it. Receivers must show it as untrusted text.
  */
-function standardInput(input: unknown): Pick<StandardApproval, "input" | "inputTruncated"> {
-  const json = inputJson(input);
-  if (json.length <= APPROVAL_INPUT_MAX_CHARS) return { input: JSON.parse(json) as StandardApproval["input"] };
-  return { input: cutText(json, APPROVAL_INPUT_MAX_CHARS), inputTruncated: true };
+function standardInput(prompt: ApprovalPrompt): Pick<StandardApproval, "input"> {
+  const text = promptInputText(prompt);
+  if (text === null) return {};
+  const raw = prompt.input as { value?: unknown; notInSchema?: unknown };
+  let value: unknown;
+  try {
+    const json = raw.value === undefined ? undefined : JSON.stringify(raw.value);
+    if (json !== undefined && json.length <= APPROVAL_INPUT_VALUE_CHARS) value = JSON.parse(json);
+  } catch {
+    // not JSON: no value, the text stands
+  }
+  const notInSchema = Array.isArray(raw.notInSchema) ? raw.notInSchema.filter((k): k is string => typeof k === "string").map(escapeInvisibleText) : [];
+  return { input: { text, ...(value !== undefined ? { value } : {}), ...(notInSchema.length ? { notInSchema } : {}) } };
 }
 
 function approvalOf(prompt: ApprovalPrompt | undefined, decide?: { approve: string; reject: string; url: string }): StandardApproval | undefined {
@@ -539,7 +546,7 @@ function approvalOf(prompt: ApprovalPrompt | undefined, decide?: { approve: stri
     ...(str(prompt.message) !== undefined ? { message: str(prompt.message)! } : {}),
     ...links,
     expiresAt: at,
-    ...(prompt.input !== undefined ? standardInput(prompt.input) : {}),
+    ...standardInput(prompt),
     ...(decide ? { decide } : {}),
   };
 }
@@ -555,4 +562,9 @@ interface CustomWebhookReply {
 
 function randomHex(bytes: number): string {
   return Array.from(crypto.getRandomValues(new Uint8Array(bytes)), (b) => b.toString(16).padStart(2, "0")).join("");
+}
+
+/** A JSON text with control and invisible characters (only ever inside its strings) written as `\uXXXX` escapes. */
+function escapeInvisibleJson(json: string): string {
+  return json.replace(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/gu, (c) => escapeInvisibleText(c));
 }

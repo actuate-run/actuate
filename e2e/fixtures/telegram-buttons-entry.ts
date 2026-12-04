@@ -10,10 +10,11 @@ import { parseProviderWebhookFromEnv, providerInteractionsFromEnv, providersFrom
 const actuator = defineActuator({
   name: "tg_buttons",
   description: "E2E fixture: a Telegram approval with Approve and Reject buttons.",
-  input: z.object({ chat: z.string(), mode: z.enum(["approve", "ask"]).default("approve") }),
+  input: z.object({ chat: z.string(), mode: z.enum(["approve", "ask", "notify"]).default("approve"), note: z.string().optional() }),
   capabilities: ["messaging"],
   async run(ctx, input) {
     if (input.mode === "ask") return { answer: (await ctx.step.waitForInput("why", { prompt: "Why?", notify: input.chat }))?.text ?? null };
+    if (input.mode === "notify") return await ctx.step.waitForApproval("ok", { message: "Refund RM 20?", notify: input.chat, timeout: "1 hour", showInput: "notify" });
     return await ctx.step.waitForApproval("ok", { message: "Refund RM 20?", notify: { to: input.chat, channel: "telegram" }, timeout: "1 hour" });
   },
 });

@@ -40,67 +40,69 @@ export function htmlToDiscord(html: string): string {
 
 // ---------------------------------------------------------------- the run's input on an approval message
 
-/** Characters of compact input JSON an approval message shows at most (the runtime's `APPROVAL_INPUT_CHAT_CHARS`). */
-export const APPROVAL_INPUT_CHAT_CHARS = 1_000;
-/** Characters of input JSON a custom webhook's `approval.input` and `{{input}}` carry at most (the confirm page's limit). */
-export const APPROVAL_INPUT_MAX_CHARS = 4_000;
+/** Characters of input JSON the custom webhook's `approval.input.value` carries at most (the runtime sends it only up to this). */
+export const APPROVAL_INPUT_VALUE_CHARS = 4_000;
+/** What a message says when the input doesn't fit what is left of its limit. */
+export const INPUT_TOO_LONG_LINE = "Input: too long to show here; open the link to see it.";
 
-/** `text` cut to at most `max` characters, never between the two halves of a surrogate pair. */
-export function cutText(text: string, max: number): string {
-  if (text.length <= max) return text;
-  let end = Math.max(0, max);
-  const last = text.charCodeAt(end - 1);
-  if (end > 0 && last >= 0xd800 && last <= 0xdbff) end--;
-  return text.slice(0, end);
+/** The input text of an approval notification (`approval.input.text`, rendered by the runtime), or null for none. */
+export function promptInputText(approval: { input?: unknown } | undefined): string | null {
+  const input = approval && typeof approval === "object" ? (approval.input as { text?: unknown } | undefined) : undefined;
+  if (!input || typeof input !== "object" || typeof input.text !== "string") return null;
+  // The runtime escapes control and invisible characters already; again here, for a host that didn't.
+  return escapeInvisibleText(input.text);
 }
 
-/** Compact JSON of an approval's input (the host redacted it), "null" for anything that can't be encoded. */
-export function inputJson(input: unknown): string {
-  try {
-    return JSON.stringify(input ?? null) ?? "null";
-  } catch {
-    return "null";
-  }
+const INVISIBLE = /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/gu;
+/** Control and invisible characters (bar line breaks) as `\uXXXX`, so nothing in the input hides or reorders text. */
+export function escapeInvisibleText(text: string): string {
+  return text.replace(INVISIBLE, (c) => {
+    if (c === "\n") return c;
+    const cp = c.codePointAt(0)!;
+    const hex = (n: number) => `\\u${n.toString(16).padStart(4, "0")}`;
+    if (cp <= 0xffff) return hex(cp);
+    const v = cp - 0x10000;
+    return hex(0xd800 + (v >> 10)) + hex(0xdc00 + (v & 0x3ff));
+  });
+}
+
+/** Three backticks in a row would close a code block early: a zero-width space between them keeps it shut. */
+export function fenceSafe(text: string): string {
+  return text.replace(/`(?=`)/g, "`\u200b");
 }
 
 /**
- * `text` (an approval or input notification, plain text, links included) with the run's input from
- * `approval.input` added before the line with the first link, or at the end when that line isn't found. The input is
- * cut to fit `maxLength` for the whole message and {@link APPROVAL_INPUT_CHAT_CHARS}, saying how much was left out
- * and to open the link; with no room even for that, the text is returned unchanged. The text itself, and so the
- * links, are never cut. `fence` puts the JSON in a code block, so a chat app that reads markdown (Slack, Discord)
- * renders nothing inside it: a link or mention in the input stays plain text.
+ * `text` (an approval or input notification, plain text, links included) with the run's input after it: links first,
+ * input last, so nothing the caller chose appears above the real links. `fence` puts it in a code block (Slack,
+ * Discord), so nothing in it renders as a link, mention or markup. Returns where the input's text starts and how long
+ * it is (UTF-16 units, as Telegram's entity offsets count), when it was added. When it doesn't fit `maxLength`,
+ * {@link INPUT_TOO_LONG_LINE} instead, or the text unchanged when even that doesn't fit. The text is never cut.
  */
-export function withApprovalInput(text: string, approval: { input?: unknown; approveUrl?: string; answerUrl?: string } | undefined, opts: { maxLength: number; fence?: boolean }): string {
-  if (!approval || typeof approval !== "object" || approval.input === undefined) return text;
-  const json = inputJson(approval.input);
-  // A run of three backticks would close the code block early; a zero-width space between them keeps it shut.
-  const body = (s: string) => (opts.fence ? s.replace(/`(?=`)/g, "`​") : s);
-  const wrap = (s: string) => (opts.fence ? `Input:\n\`\`\`\n${s}\n\`\`\`` : `Input: ${s}`);
-  // Two blank lines around the block at most (before and after it).
-  const room = opts.maxLength - text.length - 4;
-  let block = "";
-  const whole = wrap(body(json));
-  if (json.length <= APPROVAL_INPUT_CHAT_CHARS && whole.length <= room) {
-    block = whole;
-  } else {
-    const tail = (left: number) => `… (${left.toLocaleString("en")} more characters: open the link to see all of it)`;
-    const overhead = wrap("").length + (opts.fence ? 1 : 0) + tail(json.length).length;
-    // Escaping can lengthen the JSON: cut, escape, and cut again by what the escaping added.
-    let budget = Math.min(APPROVAL_INPUT_CHAT_CHARS, room - overhead);
-    let part = cutText(json, budget);
-    const grown = body(part).length - part.length;
-    if (grown) part = cutText(json, (budget -= grown));
-    if (budget >= 80) block = opts.fence ? `${wrap(body(part))}\n${tail(json.length - part.length)}` : `${wrap(part)}${tail(json.length - part.length)}`;
-    else {
-      const note = "Input: too long to show here; open the link to see it.";
-      if (note.length <= room) block = note;
-    }
+export function appendApprovalInput(
+  text: string,
+  approval: { input?: unknown } | undefined,
+  opts: { maxLength: number; fence?: boolean },
+): { text: string; input?: { offset: number; length: number } } {
+  const shown = promptInputText(approval);
+  if (shown === null) return { text };
+  const room = opts.maxLength - text.length - 2;
+  if (shown) {
+    const body = opts.fence ? fenceSafe(shown) : shown;
+    const head = opts.fence ? "Input:\n```\n" : "Input:\n";
+    const block = `${head}${body}${opts.fence ? "\n```" : ""}`;
+    if (block.length <= room) return { text: `${text}\n\n${block}`, input: { offset: text.length + 2 + head.length, length: body.length } };
   }
-  if (!block) return text;
-  const link = [approval.approveUrl, approval.answerUrl].find((u): u is string => typeof u === "string" && u.length > 0 && text.includes(u));
-  if (!link) return `${text}\n\n${block}`;
-  const lineStart = text.lastIndexOf("\n", text.indexOf(link)) + 1;
-  const before = text.slice(0, lineStart).replace(/\n+$/, "");
-  return before ? `${before}\n\n${block}\n\n${text.slice(lineStart)}` : `${block}\n\n${text}`;
+  return INPUT_TOO_LONG_LINE.length <= room ? { text: `${text}\n\n${INPUT_TOO_LONG_LINE}` } : { text };
+}
+
+/**
+ * Where the input's text starts in a notification (after "\n\nInput:\n", and a code fence when there is one), or
+ * null when it has none. The input block is always last, so the last marker is the runtime's: the input's own text
+ * can't hold a raw line break followed by "Input:" (its strings are JSON-escaped).
+ */
+export function inputBlockStart(text: string): number | null {
+  const at = text.lastIndexOf("\n\nInput:\n");
+  if (at < 0) return null;
+  const start = at + "\n\nInput:\n".length;
+  return text.startsWith("```\n", start) ? start + 4 : start;
 }

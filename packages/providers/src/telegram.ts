@@ -18,7 +18,7 @@ import {
   type ProviderDefinition,
 } from "./contract.js";
 import type { ApprovalPrompt, InboundMessage, MessagingProvider } from "@actuate/sdk";
-import { withApprovalInput } from "./chat-format.js";
+import { appendApprovalInput, inputBlockStart } from "./chat-format.js";
 import { messageEvent, optionalString, parseWith, ProviderApiError, requestJson } from "./util.js";
 
 const schema = z.object({
@@ -148,12 +148,17 @@ function displayName(from: TelegramUser): string | undefined {
 
 type DecidedOutcome = Parameters<typeof decidedMessageText>[1];
 
-/** The edited text: the original without its link lines, then the decision; trimmed to Telegram's 4096 characters. */
-function editedText(original: string, outcome: DecidedOutcome): string {
-  const full = decidedMessageText(original, outcome);
-  if (full.length <= MAX_TEXT) return full;
+/**
+ * The edited text: the original without its link lines, then the decision; trimmed to Telegram's 4096 characters.
+ * The input block it kept (a record of what was decided) gets its "pre" entity again: the edit replaces entities.
+ */
+function editedText(original: string, outcome: DecidedOutcome): { text: string; entities?: Array<{ type: "pre"; offset: number; length: number }> } {
   const line = clickOutcomeText(outcome);
-  return `${withoutLinkLines(original).slice(0, MAX_TEXT - line.length - 3).trimEnd()}…\n\n${line}`;
+  let text = decidedMessageText(original, outcome);
+  if (text.length > MAX_TEXT) text = `${withoutLinkLines(original).slice(0, MAX_TEXT - line.length - 3).trimEnd()}…\n\n${line}`;
+  const start = inputBlockStart(text);
+  const end = text.length - line.length - 2;
+  return start !== null && end > start ? { text, entities: [{ type: "pre", offset: start, length: end - start }] } : { text };
 }
 
 export const telegram: ProviderDefinition<TelegramCredentials, "messaging"> = {
@@ -191,9 +196,15 @@ export const telegram: ProviderDefinition<TelegramCredentials, "messaging"> = {
         if (!to?.trim()) throw new Error("Telegram send needs a chat ID in `to`");
         // Idempotency: the Bot API's sendMessage has no idempotency key or dedup field, so options.idempotencyKey
         // is unused. A retried step whose first attempt reached Telegram sends the message again.
-        // An approval's input (plain-text notifications only), within Telegram's 4,096 characters; the links stay whole.
-        const shown = options?.format === "html" ? text : withApprovalInput(text, options?.approval, { maxLength: MAX_TEXT });
-        const payload = { chat_id: to.trim(), text: shown, ...(options?.format === "html" ? { parse_mode: "HTML" } : {}) };
+        // An approval's input (showInput: "notify"; plain-text notifications only), after the links, within Telegram's
+        // 4,096 characters, in a "pre" entity: no URL, @mention or /command in it is linked or notified.
+        const shown = options?.format === "html" ? { text } : appendApprovalInput(text, options?.approval, { maxLength: MAX_TEXT });
+        const payload = {
+          chat_id: to.trim(),
+          text: shown.text,
+          ...(options?.format === "html" ? { parse_mode: "HTML" } : {}),
+          ...(shown.input ? { entities: [{ type: "pre", offset: shown.input.offset, length: shown.input.length }] } : {}),
+        };
         const markup = approvalKeyboard(options?.approval, credentials);
         let body: TelegramResponse;
         try {
@@ -260,7 +271,7 @@ export const telegram: ProviderDefinition<TelegramCredentials, "messaging"> = {
         const body = await requestJson<TelegramResponse>("Telegram", ctx.fetch, `https://api.telegram.org/bot${credentials.botToken}/editMessageText`, {
           method: "POST",
           headers: { "content-type": "application/json" },
-          body: JSON.stringify({ chat_id: chatId, message_id: messageId, text: editedText(text, decided), reply_markup: { inline_keyboard: [] } }),
+          body: JSON.stringify({ chat_id: chatId, message_id: messageId, ...editedText(text, decided), reply_markup: { inline_keyboard: [] } }),
         });
         if (!body?.ok) throw new ProviderApiError("Telegram", body?.error_code ?? 200, body?.description ?? "editMessageText failed");
       },

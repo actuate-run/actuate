@@ -19,7 +19,7 @@ import {
   type ProviderDefinition,
 } from "./contract.js";
 import type { ApprovalPrompt, MessagingProvider } from "@actuate/sdk";
-import { htmlToDiscord, withApprovalInput } from "./chat-format.js";
+import { appendApprovalInput, htmlToDiscord } from "./chat-format.js";
 import { ProviderApiError, idempotencyNonce, optionalString, parseWith, requestJson } from "./util.js";
 
 const MAX_LENGTH = 2000;
@@ -204,10 +204,14 @@ export const discord: ProviderDefinition<DiscordCredentials, "messaging"> = {
       async send(to, text, options) {
         let content = options?.format === "html" ? htmlToDiscord(text) : text;
         if (content.length > MAX_LENGTH) throw new Error(`Discord messages are at most ${MAX_LENGTH} characters (this one is ${content.length})`);
-        // An approval's input, in a code block before the links, only in what is left of the 2,000 characters.
-        if (options?.format !== "html") content = withApprovalInput(content, options?.approval, { maxLength: MAX_LENGTH, fence: true });
+        // An approval's input (showInput: "notify"), in a code block after the links, only in what is left of the 2,000
+        // characters. Such a message pings no one the input names: only users the text before it mentions.
+        const before = content;
+        const withInput = options?.format === "html" ? { text: content } : appendApprovalInput(content, options?.approval, { maxLength: MAX_LENGTH, fence: true });
+        content = withInput.text;
+        const mentioned = [...new Set([...before.matchAll(/<@!?(\d{5,25})>/g)].map((m) => m[1]!))].slice(0, 100);
         // Never ping @everyone or roles from automation.
-        const message = { content, allowed_mentions: { parse: ["users"] } };
+        const message = { content, allowed_mentions: content === before ? { parse: ["users"] } : { parse: [], users: mentioned } };
         const channel = (to ?? "").trim() || credentials.defaultChannel;
         const viaBot = Boolean(credentials.botToken && channel);
         // Interactive buttons only from the bot (channel webhooks can't send them) and only when clicks can reach us.
