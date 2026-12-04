@@ -114,7 +114,10 @@ it("sends callback buttons, resumes the run on an approver's click, edits the me
   expect(run.status).toBe("WAITING");
   const message = sends().at(-1)!.body;
   expect(message.chat_id).toBe(String(CHAT));
-  expect(message.text).toMatch(/^Refund RM 20\?\n\nApprove: http:\/\/self\.test\/approve\?token=\S+\nReject: http:\/\/self\.test\/approve\?token=\S+$/);
+  // The run's input between the message and the links (showInput defaults to true).
+  const input = `Input: {"chat":"${CHAT}","mode":"approve"}`;
+  expect(message.text.startsWith(`Refund RM 20?\n\n${input}\n\nApprove: http://self.test/approve?token=`)).toBe(true);
+  expect(message.text).toMatch(/\nApprove: http:\/\/self\.test\/approve\?token=\S+\nReject: http:\/\/self\.test\/approve\?token=\S+$/);
   const [[approve, reject, ...more], ...rows] = message.reply_markup.inline_keyboard;
   expect(more).toEqual([]);
   expect(rows).toEqual([]);
@@ -153,7 +156,7 @@ it("sends callback buttons, resumes the run on an approver's click, edits the me
   expect(edits()[0]!.body).toEqual({
     chat_id: CHAT,
     message_id: 500 + calls.indexOf(sends().at(-1)!) + 1,
-    text: expect.stringMatching(/^Refund RM 20\?\n\nApproved by Wei Tan at \d\d:\d\d UTC$/),
+    text: expect.stringMatching(/^Refund RM 20\?\n\nInput: \{"chat":"-?\d+","mode":"approve"\}\n\nApproved by Wei Tan at \d\d:\d\d UTC$/),
     reply_markup: { inline_keyboard: [] },
   });
 
@@ -166,7 +169,7 @@ it("sends callback buttons, resumes the run on an approver's click, edits the me
 it("gives an input request an Answer link button", async () => {
   await start({ chat: "5551234", mode: "ask" });
   const message = sends().at(-1)!.body;
-  expect(message.text).toMatch(/^Why\?\n\nAnswer: (http:\/\/self\.test\/\S+)$/);
+  expect(message.text).toMatch(/^Why\?\n\nInput: \{"chat":"5551234","mode":"ask"\}\n\nAnswer: (http:\/\/self\.test\/\S+)$/);
   expect(message.reply_markup).toEqual({ inline_keyboard: [[{ text: "Answer", url: /Answer: (\S+)$/.exec(message.text)![1] }]] });
 }, 60_000);
 

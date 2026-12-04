@@ -23,7 +23,7 @@ import {
   type ProviderDefinition,
   type ProviderReply,
 } from "./contract.js";
-import { escapeSlack, htmlToSlack } from "./chat-format.js";
+import { escapeSlack, htmlToSlack, withApprovalInput } from "./chat-format.js";
 import { optionalString, parseWith, ProviderApiError, requestJson } from "./util.js";
 
 const APPROVER_RULES: ApproverRules = { provider: "Slack", user: /^[UW][A-Z0-9]{2,}$/, userHint: "Slack member IDs (U... or W...)" };
@@ -54,6 +54,11 @@ export const SLACK_ACTION_ID_MAX = 255;
 export const SLACK_BUTTON_URL_MAX = 3000;
 /** A section block's `text`, 1 to 3000 characters. */
 export const SLACK_SECTION_TEXT_MAX = 3000;
+/**
+ * The longest text (before escaping) that an approval message's input is added to: Slack truncates `text` past 40,000
+ * characters, and escaping can lengthen it, so the input is left out well before that and never pushes the links out.
+ */
+export const SLACK_TEXT_MAX = 30_000;
 /** Blocks in one message. */
 const SLACK_MAX_BLOCKS = 50;
 /** Slack rejects requests whose timestamp is more than five minutes from now (replay protection). */
@@ -246,7 +251,8 @@ export const slack: ProviderDefinition<SlackCredentials, "messaging"> = {
       async send(to, text, options) {
         // Idempotency: neither chat.postMessage nor incoming webhooks take an idempotency key, so
         // options.idempotencyKey is unused. A retried send can post twice.
-        const body = options?.format === "html" ? htmlToSlack(text) : escapeSlack(text);
+        // An approval's input goes in a code block before the links (plain-text notifications only).
+        const body = options?.format === "html" ? htmlToSlack(text) : escapeSlack(withApprovalInput(text, options?.approval, { maxLength: SLACK_TEXT_MAX, fence: true }));
         // An approval or question: Block Kit buttons, with `text` (links included) as the notification fallback.
         const approval = options?.approval;
         const blocks = approval ? slackApprovalBlocks(body, approval, Boolean(credentials.signingSecret)) : undefined;

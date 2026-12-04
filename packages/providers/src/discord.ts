@@ -19,7 +19,7 @@ import {
   type ProviderDefinition,
 } from "./contract.js";
 import type { ApprovalPrompt, MessagingProvider } from "@actuate/sdk";
-import { htmlToDiscord } from "./chat-format.js";
+import { htmlToDiscord, withApprovalInput } from "./chat-format.js";
 import { ProviderApiError, idempotencyNonce, optionalString, parseWith, requestJson } from "./util.js";
 
 const MAX_LENGTH = 2000;
@@ -202,8 +202,10 @@ export const discord: ProviderDefinition<DiscordCredentials, "messaging"> = {
   create(credentials, ctx): MessagingProvider {
     return {
       async send(to, text, options) {
-        const content = options?.format === "html" ? htmlToDiscord(text) : text;
+        let content = options?.format === "html" ? htmlToDiscord(text) : text;
         if (content.length > MAX_LENGTH) throw new Error(`Discord messages are at most ${MAX_LENGTH} characters (this one is ${content.length})`);
+        // An approval's input, in a code block before the links, only in what is left of the 2,000 characters.
+        if (options?.format !== "html") content = withApprovalInput(content, options?.approval, { maxLength: MAX_LENGTH, fence: true });
         // Never ping @everyone or roles from automation.
         const message = { content, allowed_mentions: { parse: ["users"] } };
         const channel = (to ?? "").trim() || credentials.defaultChannel;

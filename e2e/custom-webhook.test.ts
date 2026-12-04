@@ -104,6 +104,9 @@ it("sends approval requests with an approval object, through the approval templa
   expect(body.approval.approveUrl).toMatch(new RegExp(`^${base}/approve\\?token=`));
   expect(body.text).toContain(body.approval.approveUrl);
   expect(new Date(body.approval.expiresAt).toISOString()).toBe(body.approval.expiresAt);
+  // The run's input as stored (defaults applied), structured; the text is left as the runtime wrote it.
+  expect(body.approval.input).toEqual({ to: "boss", mode: "approve" });
+  expect(body.text).not.toContain("Input:");
   // The link opens the confirm page and decides only on POST.
   const token = new URL(body.approval.approveUrl).searchParams.get("token")!;
   expect((await approvals.dispatchFetch(`${local}/approve?token=${token}`)).status).toBe(200);
@@ -114,16 +117,18 @@ it("sends approval requests with an approval object, through the approval templa
   const asked = JSON.parse(got.at(-1)!.body);
   expect(asked).toMatchObject({ subject: "Input needed: reply", approval: { kind: "input", step: "why", message: "Why?" } });
   expect(asked.approval.answerUrl).toMatch(/\/approve\?token=/);
+  expect(asked.approval.input).toEqual({ to: "boss", mode: "ask" });
 
-  // Actuator code's own sends never carry an approval.
+  // Actuator code's own sends never carry an approval, nor an input it made up for one.
   await start(approvals, "fake");
   expect(JSON.parse(got.at(-1)!.body)).not.toHaveProperty("approval");
   await approvals.dispose();
 
-  approvals = worker({ CUSTOM_WEBHOOK_APPROVAL_TEMPLATE: '{"title":"{{subject}}","yes":"{{approveUrl}}","no":"{{rejectUrl}}","until":"{{expiresAt}}"}' });
+  approvals = worker({ CUSTOM_WEBHOOK_APPROVAL_TEMPLATE: '{"title":"{{subject}}","yes":"{{approveUrl}}","no":"{{rejectUrl}}","until":"{{expiresAt}}","what":"{{input}}"}' });
   await start(approvals, "approve");
   const card = JSON.parse(got.at(-1)!.body);
-  expect(Object.keys(card)).toEqual(["title", "yes", "no", "until"]);
+  expect(Object.keys(card)).toEqual(["title", "yes", "no", "until", "what"]);
+  expect(card.what).toBe('{"to":"boss","mode":"approve"}');
   expect(card.yes).toMatch(/\/approve\?token=/);
   await start(approvals, "reply");
   expect(JSON.parse(got.at(-1)!.body)).toMatchObject({ to: "boss", text: "Approve the refund?" });

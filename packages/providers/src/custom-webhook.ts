@@ -15,6 +15,7 @@ import {
   type ProviderReply,
 } from "./contract.js";
 import type { ApprovalPrompt, InboundMessage, MessagingProvider } from "@actuate/sdk";
+import { APPROVAL_INPUT_MAX_CHARS, cutText, inputJson } from "./chat-format.js";
 import { signStandardWebhook, standardWebhookKey, verifyStandardWebhook } from "./standard-webhooks.js";
 import { describeErrorBody, htmlToText, idempotencyNonce, messageEvent, optionalString, parseWith, ProviderApiError } from "./util.js";
 
@@ -43,7 +44,8 @@ export const CUSTOM_WEBHOOK_FORMATS = ["standard", "text", "template"] as const;
 export type CustomWebhookFormat = (typeof CUSTOM_WEBHOOK_FORMATS)[number];
 // The approval ones are filled on approval and input notifications (MessagingSendOptions.approval) and empty otherwise;
 // approvePayload and rejectPayload only on approvals that can be decided by POSTing to the reply URL (see decideOf).
-const PLACEHOLDERS = ["text", "html", "subject", "to", "id", "replyUrl", "approveUrl", "rejectUrl", "answerUrl", "expiresAt", "approvePayload", "rejectPayload"] as const;
+// input: the run's input as compact JSON (cut at APPROVAL_INPUT_MAX_CHARS), on approval and input requests that show it.
+const PLACEHOLDERS = ["text", "html", "subject", "to", "id", "replyUrl", "approveUrl", "rejectUrl", "answerUrl", "expiresAt", "approvePayload", "rejectPayload", "input"] as const;
 type Placeholder = (typeof PLACEHOLDERS)[number];
 const PLACEHOLDER = /\{\{([^{}]*)\}\}/g;
 
@@ -277,7 +279,7 @@ export const customWebhook: ProviderDefinition<CustomWebhookCredentials, "messag
       secret: false,
       optional: true,
       multiline: true,
-      help: 'For the template format. Placeholders go inside JSON strings: {"text":"{{text}}"}. Also {{subject}}, {{html}}, {{to}}, {{id}}, {{replyUrl}}, and on approval and input requests {{approveUrl}}, {{rejectUrl}}, {{answerUrl}}, {{expiresAt}}, plus {{approvePayload}} and {{rejectPayload}} on approvals when a signing secret is set (empty otherwise).',
+      help: 'For the template format. Placeholders go inside JSON strings: {"text":"{{text}}"}. Also {{subject}}, {{html}}, {{to}}, {{id}}, {{replyUrl}}, and on approval and input requests {{approveUrl}}, {{rejectUrl}}, {{answerUrl}}, {{expiresAt}}, {{input}} (the input the run was called with, as JSON, unless the step sets showInput: false), plus {{approvePayload}} and {{rejectPayload}} on approvals when a signing secret is set (empty otherwise).',
     },
     {
       key: "approvalTemplate",
@@ -285,7 +287,7 @@ export const customWebhook: ProviderDefinition<CustomWebhookCredentials, "messag
       secret: false,
       optional: true,
       multiline: true,
-      help: 'Used for approval requests only; questions use the body format. E.g. a card with Approve and Reject buttons: {{approveUrl}}, {{rejectUrl}}, {{expiresAt}}, {{approvePayload}}, {{rejectPayload}}, plus the JSON template\'s placeholders. Empty: approvals use the body format above.',
+      help: 'Used for approval requests only; questions use the body format. E.g. a card with Approve and Reject buttons: {{approveUrl}}, {{rejectUrl}}, {{expiresAt}}, {{input}}, {{approvePayload}}, {{rejectPayload}}, plus the JSON template\'s placeholders. Empty: approvals use the body format above.',
     },
     approversCredentialField(
       "Who may decide by POSTing a decision to the Reply URL: the by.id values your receiver sends (up to 64 characters each), separated by spaces or commas. Empty: anyone your receiver lets decide. Your receiver vouches for by; the approval links still work for whoever holds them.",
@@ -327,6 +329,7 @@ export const customWebhook: ProviderDefinition<CustomWebhookCredentials, "messag
           expiresAt: approval?.expiresAt ?? "",
           approvePayload: decide?.approve ?? "",
           rejectPayload: decide?.reject ?? "",
+          input: approval && "input" in approval ? inputText(approval) : "",
         });
         const headers = new Headers();
         let body: string;
@@ -499,10 +502,29 @@ function decideOf(prompt: ApprovalPrompt | undefined, replyUrl: string): { appro
 }
 
 /** The approval as the standard body carries it (`expiresAt` as ISO 8601), or undefined for an ordinary send. */
-function approvalOf(
-  prompt: ApprovalPrompt | undefined,
-  decide?: { approve: string; reject: string; url: string },
-): (Omit<ApprovalPrompt, "expiresAt" | "buttons"> & { expiresAt: string; decide?: { approve: string; reject: string; url: string } }) | undefined {
+type StandardApproval = Omit<ApprovalPrompt, "expiresAt" | "buttons"> & {
+  expiresAt: string;
+  decide?: { approve: string; reject: string; url: string };
+  /** With `input`: it was longer than APPROVAL_INPUT_MAX_CHARS characters of JSON, so `input` holds that many, as a string. */
+  inputTruncated?: true;
+};
+
+/** `{{input}}`: the input's JSON, cut short when the standard body's was. */
+function inputText(approval: StandardApproval): string {
+  return approval.inputTruncated ? String(approval.input) : inputJson(approval.input);
+}
+
+/**
+ * The input as the standard body carries it: the value itself, or the first APPROVAL_INPUT_MAX_CHARS characters of its
+ * JSON (a string, with `inputTruncated`) when longer, cut where no surrogate pair is split. The host redacted it.
+ */
+function standardInput(input: unknown): Pick<StandardApproval, "input" | "inputTruncated"> {
+  const json = inputJson(input);
+  if (json.length <= APPROVAL_INPUT_MAX_CHARS) return { input: JSON.parse(json) as StandardApproval["input"] };
+  return { input: cutText(json, APPROVAL_INPUT_MAX_CHARS), inputTruncated: true };
+}
+
+function approvalOf(prompt: ApprovalPrompt | undefined, decide?: { approve: string; reject: string; url: string }): StandardApproval | undefined {
   if (!prompt || typeof prompt !== "object" || (prompt.kind !== "approval" && prompt.kind !== "input")) return undefined;
   const str = (v: unknown) => (typeof v === "string" ? v : undefined);
   const at = typeof prompt.expiresAt === "number" && Number.isFinite(prompt.expiresAt) ? new Date(prompt.expiresAt).toISOString() : "";
@@ -517,6 +539,7 @@ function approvalOf(
     ...(str(prompt.message) !== undefined ? { message: str(prompt.message)! } : {}),
     ...links,
     expiresAt: at,
+    ...(prompt.input !== undefined ? standardInput(prompt.input) : {}),
     ...(decide ? { decide } : {}),
   };
 }

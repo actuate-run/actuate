@@ -18,6 +18,7 @@ import {
   type ProviderDefinition,
 } from "./contract.js";
 import type { ApprovalPrompt, InboundMessage, MessagingProvider } from "@actuate/sdk";
+import { withApprovalInput } from "./chat-format.js";
 import { messageEvent, optionalString, parseWith, ProviderApiError, requestJson } from "./util.js";
 
 const schema = z.object({
@@ -190,7 +191,9 @@ export const telegram: ProviderDefinition<TelegramCredentials, "messaging"> = {
         if (!to?.trim()) throw new Error("Telegram send needs a chat ID in `to`");
         // Idempotency: the Bot API's sendMessage has no idempotency key or dedup field, so options.idempotencyKey
         // is unused. A retried step whose first attempt reached Telegram sends the message again.
-        const payload = { chat_id: to.trim(), text, ...(options?.format === "html" ? { parse_mode: "HTML" } : {}) };
+        // An approval's input (plain-text notifications only), within Telegram's 4,096 characters; the links stay whole.
+        const shown = options?.format === "html" ? text : withApprovalInput(text, options?.approval, { maxLength: MAX_TEXT });
+        const payload = { chat_id: to.trim(), text: shown, ...(options?.format === "html" ? { parse_mode: "HTML" } : {}) };
         const markup = approvalKeyboard(options?.approval, credentials);
         let body: TelegramResponse;
         try {
