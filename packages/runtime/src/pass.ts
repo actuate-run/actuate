@@ -354,7 +354,7 @@ class Pass {
           status: "WAITING_APPROVAL",
           event: approvalEventKey(this.request.runId, name),
           wake_at: expiresAt,
-          output_json: toJson({ message: options.message ?? null, ...hiddenInput(options.showInput) }),
+          output_json: toJson({ message: options.message ?? null, ...storedShowInput(options.showInput) }),
         }),
       );
       await this.journal.requestApproval(name, { ...options, expiresAt, kind: "approval" });
@@ -377,7 +377,7 @@ class Pass {
           status: "WAITING_INPUT",
           event: approvalEventKey(this.request.runId, name),
           wake_at: expiresAt,
-          output_json: toJson({ prompt: options.prompt, initial: options.initial ?? null, maxLength, ...hiddenInput(options.showInput) }),
+          output_json: toJson({ prompt: options.prompt, initial: options.initial ?? null, maxLength, ...storedShowInput(options.showInput) }),
         }),
       );
       await this.journal.requestApproval(name, {
@@ -385,7 +385,7 @@ class Pass {
         kind: "input",
         message: options.prompt,
         ...(options.notify ? { notify: options.notify } : {}),
-        ...hiddenInput(options.showInput),
+        ...storedShowInput(options.showInput),
       });
       this.suspend(`waiting for input "${name}"`);
     },
@@ -664,17 +664,19 @@ function checkNotify(call: string, notify: unknown): void {
   if ("error" in target) throw new ActuatorError(`${call}: ${target.error}.`);
 }
 
-/** `showInput` is a boolean when given: anything else fails the step's call, like a malformed `notify`. */
+/** `showInput` is `"page"`, `"notify"` or `false` when given: anything else fails the step's call, like a malformed `notify`. */
 function checkShowInput(call: string, showInput: unknown): void {
-  if (showInput !== undefined && typeof showInput !== "boolean") throw new ActuatorError(`${call}: showInput must be true or false.`);
+  if (showInput !== undefined && showInput !== "page" && showInput !== "notify" && showInput !== false) {
+    throw new ActuatorError(`${call}: showInput must be "page", "notify" or false.`);
+  }
 }
 
 /**
- * What a waiting row's request records about `showInput`: only `false` is written, so a request that shows the input
- * (the default) is stored exactly as 0.6 stored it, and a row written by 0.6 reads as showing it.
+ * What a waiting row's request records about `showInput`: only `"notify"` and `false` are written, so a request with
+ * the default (`"page"`) is stored exactly as 0.6 stored it, and a row written by 0.6 reads as `"page"`.
  */
-function hiddenInput(showInput: boolean | undefined): { showInput?: false } {
-  return showInput === false ? { showInput: false } : {};
+function storedShowInput(showInput: unknown): { showInput?: "notify" | false } {
+  return showInput === "notify" || showInput === false ? { showInput } : {};
 }
 
 /**

@@ -88,7 +88,7 @@ describe('notify: "owner" on the self-hosted runtime', () => {
     expect(started.body.status).toBe("WAITING");
     const run = await get(`/runs/${started.body.runId}`);
     // The notifier refused it (by design here), so its reason is a warning; the links never reach the log.
-    expect(run.logs.at(-1)).toMatchObject({ level: "warn", message: 'Approval links for "ok" not sent: Approval needed: e2e_keyed / message / links / keyed' });
+    expect(run.logs.at(-1)).toMatchObject({ level: "warn", message: 'Approval links for "ok" not sent: Approval needed: e2e_keyed / message / links / page line / keyed' });
     expect(JSON.stringify(run.logs)).not.toContain("token=");
     // The approval still waits in the queue and can be decided.
     expect(await get("/approvals")).toMatchObject([{ runId: started.body.runId, step: "ok", kind: "approval" }]);
@@ -100,7 +100,7 @@ describe('notify: "owner" on the self-hosted runtime', () => {
     const started = await post("/run", { orderId: "O-3", mode: "ask" });
     expect(started.body.status).toBe("WAITING");
     const run = await get(`/runs/${started.body.runId}`);
-    expect(run.logs.at(-1)).toMatchObject({ level: "warn", message: expect.stringMatching(/^Input link for "ok" not sent: Input needed: e2e_keyed \/ message \/ no links \/ keyed$/) });
+    expect(run.logs.at(-1)).toMatchObject({ level: "warn", message: expect.stringMatching(/^Input link for "ok" not sent: Input needed: e2e_keyed \/ message \/ no links \/ page line \/ keyed$/) });
   });
 
   it("prints the links to the console when no notifier is configured, and says so on the run", async () => {

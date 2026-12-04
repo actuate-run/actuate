@@ -202,23 +202,28 @@ describe("self-hosted runtime on workerd", () => {
     expect(secret.page).toContain("Approve?");
     // The approvals queue (owner only) carries the same view; the agent's run read gains nothing.
     const queued = (await call("/approvals", { headers: auth })).body.find((a: any) => a.runId === secret.runId);
-    expect(queued.input).toEqual({ text: '{\n  "name": "[secret] <b>",\n  "mode": "approval"\n}', omitted: 0 });
+    expect(queued.input).toEqual({ text: '{\n  "name": "[secret] <b>",\n  "mode": "approval"\n}', shortened: false });
     const asAgent = (await call(`/runs/${secret.runId}`, { headers: agentAuth })).body;
     expect(asAgent.steps.find((s: any) => s.name === "ok").output).toEqual({ message: "Approve?" });
-    expect(JSON.stringify(asAgent)).not.toMatch(/omitted|sk_e2e_secret_value/);
+    expect(JSON.stringify(asAgent)).not.toMatch(/shortened|sk_e2e_secret_value/);
     // A question's page too.
     const asked = await pageFor({ name: "Asked", mode: "ask" }, "why");
     expect(asked.page).toContain("&quot;name&quot;: &quot;Asked&quot;");
-    // Long: cut at 4,000 characters, saying how many more there are.
+    // Long and padded: the long value is shortened on its own, and the key after it still shows.
     const long = await pageFor({ name: "y".repeat(6_000), mode: "approval" });
-    expect(long.page).toMatch(/…and 2,0\d\d more characters, not shown here\. The whole input is on the run's page\./);
-    expect(long.page).not.toContain("y".repeat(4_000));
+    expect(long.page).toMatch(/&quot;name&quot;: &quot;y+…&quot;\(\+5,\d{3} characters\),\n  &quot;mode&quot;: &quot;approval&quot;/);
+    expect(long.page).toContain("Some values are shortened here. The whole input is on the run's page.");
+    expect(long.page).not.toContain("y".repeat(1_000));
+    // Invisible and bidi characters are escaped on the page.
+    const sneaky = await pageFor({ name: "a\u202eb\u2028c\u200bd", mode: "approval" });
+    expect(sneaky.page).toContain("&quot;a\\u202eb\\u2028c\\u200bd&quot;");
+    expect(sneaky.page).not.toMatch(/[\u202e\u2028\u200b]/u);
     // showInput: false: the message alone, as before.
     const hidden = await pageFor({ name: "Hidden Person", mode: "private" });
     expect(hidden.page).toContain("Approve the private one?");
     expect(hidden.page).not.toContain("Hidden Person");
     expect(hidden.page).not.toContain('class="input"');
-    for (const runId of [secret.runId, asked.runId, long.runId, hidden.runId]) await call(`/runs/${runId}/cancel`, { headers: auth, method: "POST" });
+    for (const runId of [secret.runId, asked.runId, long.runId, sneaky.runId, hidden.runId]) await call(`/runs/${runId}/cancel`, { headers: auth, method: "POST" });
   });
 
   it("answers a waitForInput step through the owner route", async () => {

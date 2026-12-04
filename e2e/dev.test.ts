@@ -128,9 +128,9 @@ describe("actuate dev --no-guards", () => {
     const run = await dev.call("/run", { mode: "ask-owner" });
     expect(run).toMatchObject({ status: "WAITING" });
     for (let i = 0; i < 50 && !dev.output.text.includes("Ship it?"); i++) await new Promise((r) => setTimeout(r, 50));
-    // The run's input (compact, one line) between the message and the links.
+    // The default showInput ("page"): one line points to the link, whose page shows the input.
     expect(dev.output.text).toMatch(
-      /📣 {2}\[owner notification: Approval needed: e2e_guarded\]\nShip it\? \(\[secret\]\)\n\nInput: \{"mode":"ask-owner"\}\n\nApprove: http:\/\/localhost\/approve\?token=\S+\nReject: http:\/\/localhost\/approve\?token=\S+\n/,
+      /📣 {2}\[owner notification: Approval needed: e2e_guarded\]\nShip it\? \(\[secret\]\)\n\nApprove: http:\/\/localhost\/approve\?token=\S+\nReject: http:\/\/localhost\/approve\?token=\S+\n\nOpen the link to see the input the tool was called with\.\n/,
     );
     expect(dev.output.text).not.toContain("sk_dev_secret_value");
     // The link's page, from the runtime under actuate dev, shows the input too.
@@ -140,6 +140,15 @@ describe("actuate dev --no-guards", () => {
     const read = await dev.call(`/runs/${run.runId}`);
     expect(read.logs.map((l: { level: string }) => l.level)).toEqual(["info"]); // sent: no warning
     expect(JSON.stringify(read)).not.toContain("token=");
+  });
+
+  it('prints the input after the links with showInput: "notify", invisible and bidi characters escaped', async () => {
+    const run = await dev.call("/run", { mode: "show-owner", note: "a\u202eb\u2028c\u200bd" });
+    expect(run).toMatchObject({ status: "WAITING" });
+    for (let i = 0; i < 50 && !dev.output.text.includes("Ship this?"); i++) await new Promise((r) => setTimeout(r, 50));
+    const printed = dev.output.text.slice(dev.output.text.indexOf("Ship this?"));
+    expect(printed).toMatch(/^Ship this\?\n\nApprove: \S+\nReject: \S+\n\nInput:\n\{\n {2}"mode": "show-owner",\n {2}"note": "a\\u202eb\\u2028c\\u200bd"\n\}\n/);
+    expect(printed).not.toMatch(/[\u202e\u2028\u200b]/u);
   });
 
   it("allows what the guards refuse, and still meters rows", async () => {

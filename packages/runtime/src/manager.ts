@@ -1,5 +1,5 @@
-import { NOTIFY_OWNER, type DbStatement, type Json, type NotifyOwnerResult, type Row, type SqlValue, type Trigger, type WaitForApprovalOptions } from "@actuate/sdk";
-import { approvalInputView, type ApprovalInputView } from "./approval-input.js";
+import { NOTIFY_OWNER, type ApprovalPromptInput, type DbStatement, type ShowInput, type Json, type NotifyOwnerResult, type Row, type SqlValue, type Trigger, type WaitForApprovalOptions } from "@actuate/sdk";
+import { APPROVAL_INPUT_VALUE_CHARS, approvalInputText, approvalInputView, type ApprovalInputView, type InputSchemaShape } from "./approval-input.js";
 import { isButtonKind, isButtonNonce, isButtonRoute, newButtonNonce, type ButtonDecision } from "./buttons.js";
 import { keepCodeWellFormed, parseStepErrorInfo,
   fromJson,
@@ -71,13 +71,18 @@ export interface ApprovalRequest {
   answerUrl?: string;
   expiresAt: number;
   /**
-   * The run's input as stored for the run, secret config values redacted, whole: present unless the step was written
-   * with `showInput: false`. The manager reads it from `_actuate_runs` and the waiting step's stored request, never
-   * from what the pass passed, so the actuator (on the platform, an untrusted isolate) can't change what the approver
-   * sees. Show it beside `message` (`MessagingSendOptions.approval.input`), cut short to fit the message: see
-   * `approvalInputLines`.
+   * Where the step shows the run's input (`showInput`, read from the request the step stored; `"page"` for a request
+   * stored by 0.6). With `"page"`, the notification should say to open the link to see the input
+   * (`INPUT_ON_PAGE_LINE`), and carry none of it.
    */
-  input?: Json;
+  showInput?: ShowInput;
+  /**
+   * Only with `showInput: "notify"`: the run's input for the notification (`MessagingSendOptions.approval.input`),
+   * redacted: `text`, the structural view to show after the links, and `value`, the whole input when small. The manager
+   * reads it from `_actuate_runs` and the waiting step's stored request, never from what the pass passed, so the
+   * actuator (on the platform, an untrusted isolate) can't change what the approver sees.
+   */
+  input?: ApprovalPromptInput;
   /**
    * Approvals with a `notify` other than "owner", when the manager has a `buttonRoute`: the button nonce, for
    * `MessagingSendOptions.approval.buttons`. Only the messaging send may carry it: never log it or show it to the
@@ -143,7 +148,16 @@ export interface RunManagerOptions {
    * rotated shows the old value; user tables (`readTable`) are the actuator's own data and are not redacted.
    */
   secrets?: () => readonly string[];
+  /**
+   * The tool's input schema, as the input view needs it: the top-level properties in order, and whether the schema
+   * keeps keys it doesn't declare. With it, the view puts declared keys first and, when the run never receives other
+   * keys (a host that stores the input before the schema strips them, like the hosted platform), lists them apart.
+   */
+  inputSchema?: () => InputSchemaShape | undefined;
 }
+
+/** Approvals-queue entries per `pendingApprovals()` call that get the input view; the rest carry `inputDeferred`. */
+export const APPROVAL_QUEUE_INPUTS = 50;
 
 /** Who made a human decision, and through what. */
 export interface Who {
@@ -572,8 +586,8 @@ export class RunManager {
     if (!row) return null;
     const data = this.redact(fromJson<Record<string, unknown>>(row.output_json as string) ?? {});
     const shown = () => {
-      const input = this.waitInput(claims.r, row.output_json as string | null);
-      return input === undefined ? {} : { input: approvalInputView(input) };
+      const view = this.inputView(claims.r, row.output_json as string | null);
+      return view ? { input: view } : {};
     };
     if (row.status === "WAITING_INPUT" && claims.d === 2) {
       return {
@@ -847,8 +861,11 @@ export class RunManager {
     // The run's input, from the stored run and the request the step stored, not from `opts` (the pass's word).
     const waiting = this.sql.exec(`SELECT status, output_json FROM _actuate_steps WHERE run_id = ? AND step_name = ?`, [runId, step])[0];
     if (waiting && waiting.status === (kind === "input" ? "WAITING_INPUT" : "WAITING_APPROVAL")) {
-      const input = this.waitInput(runId, waiting.output_json as string | null);
-      if (input !== undefined) request.input = input;
+      request.showInput = this.showInputOf(waiting.output_json as string | null);
+      if (request.showInput === "notify") {
+        const input = this.notifyInput(runId);
+        if (input) request.input = input;
+      }
     }
     // Approve and Reject buttons, for a request that goes out: a random single-use nonce, kept here and handed to
     // the notifier only. Questions (kind "input") get no nonce: their button is the answer link.
@@ -883,22 +900,57 @@ export class RunManager {
     }
   }
 
-  /**
-   * The run's input, redacted, for a person deciding one of its waits; undefined when the wait's stored request
-   * (`output_json` of its WAITING_APPROVAL or WAITING_INPUT row) says `showInput: false`. A request stored by 0.6 says
-   * nothing and shows it, the default.
-   */
-  private waitInput(runId: string, requestJson: string | null): Json | undefined {
-    let request: { showInput?: unknown } | null = null;
+  /** Where a wait's stored request (`output_json` of its waiting row) shows the input: `"page"` unless it says otherwise. */
+  private showInputOf(requestJson: string | null): ShowInput {
     try {
-      request = fromJson<{ showInput?: unknown } | null>(requestJson);
+      const request = fromJson<{ showInput?: unknown } | null>(requestJson);
+      if (request && typeof request === "object" && (request.showInput === false || request.showInput === "notify")) return request.showInput;
     } catch {
-      // not JSON: show the input, as for a request that says nothing
+      // not JSON: the default, as for a request that says nothing
     }
-    if (request && typeof request === "object" && request.showInput === false) return undefined;
+    return "page";
+  }
+
+  /** The stored input of a run, parsed (not redacted), and its JSON's length; undefined when the run is gone. */
+  private storedInput(runId: string): { input: Json; length: number } | undefined {
     const run = this.sql.exec(`SELECT input_json FROM _actuate_runs WHERE run_id = ?`, [runId])[0];
     if (!run) return undefined;
-    return this.redact(fromJson<Json>((run.input_json as string | null) ?? null));
+    const json = (run.input_json as string | null) ?? "null";
+    try {
+      return { input: JSON.parse(json) as Json, length: json.length };
+    } catch {
+      return { input: null, length: 4 };
+    }
+  }
+
+  private inputOptions(): { redact: (s: string) => string; schema?: InputSchemaShape } {
+    const schema = this.options.inputSchema?.();
+    return { redact: (s) => this.redact(s), ...(schema ? { schema } : {}) };
+  }
+
+  /** The page's and the queue's view of a wait's run input; undefined with `showInput: false`. */
+  private inputView(runId: string, requestJson: string | null): ApprovalInputView | undefined {
+    if (this.showInputOf(requestJson) === false) return undefined;
+    const stored = this.storedInput(runId);
+    return stored ? approvalInputView(stored.input, this.inputOptions()) : undefined;
+  }
+
+  /** A notification's copy of the run's input (`showInput: "notify"`). */
+  private notifyInput(runId: string): ApprovalPromptInput | undefined {
+    const stored = this.storedInput(runId);
+    if (!stored) return undefined;
+    const opts = this.inputOptions();
+    const text = approvalInputText(stored.input, opts);
+    const schema = opts.schema;
+    const notInSchema =
+      schema && !schema.additional && stored.input && typeof stored.input === "object" && !Array.isArray(stored.input)
+        ? Object.keys(stored.input).filter((k) => !schema.properties.includes(k)).map((k) => this.redact(k))
+        : [];
+    return {
+      text: text ?? "",
+      ...(stored.length <= APPROVAL_INPUT_VALUE_CHARS ? { value: this.redact(stored.input) } : {}),
+      ...(notInSchema.length ? { notInSchema } : {}),
+    };
   }
 
   // ---------------------------------------------------------------- reads
@@ -964,8 +1016,13 @@ export class RunManager {
     /** Input only: the pre-filled draft and the longest answer accepted. */
     initial?: string | null;
     maxLength?: number;
-    /** The run's input, pretty-printed and cut short (redacted first), unless the step was written with `showInput: false`. */
+    /**
+     * The run's input as the approver sees it (structural, redacted), unless the step was written with `showInput:
+     * false`. Only the first APPROVAL_QUEUE_INPUTS entries of a call get it; later ones carry `inputDeferred: true`
+     * instead (open the run, or `describeLink`, to see it).
+     */
     input?: ApprovalInputView;
+    inputDeferred?: true;
     expiresAt: number | null;
     since: number;
   }> {
@@ -985,14 +1042,20 @@ export class RunManager {
             ? { message: d?.prompt ?? null, initial: d?.initial ?? null, maxLength: d?.maxLength ?? 4_000 }
             : { message: d?.message ?? null };
         })(),
-        ...(() => {
-          const input = this.waitInput(String(r.run_id), (r.output_json as string | null) ?? null);
-          return input === undefined ? {} : { input: approvalInputView(input) };
-        })(),
         expiresAt: (r.wake_at as number | null) ?? null,
         since: Number(r.updated_at),
+        request: (r.output_json as string | null) ?? null,
       }));
-    return this.redact(pending);
+    // Redacted without the views, which redact each string they show on their own; a bounded number of views per call.
+    let views = 0;
+    return pending.map(({ request, ...entry }) => {
+      const out: ReturnType<RunManager["pendingApprovals"]>[number] = this.redact(entry);
+      if (this.showInputOf(request) === false) return out;
+      if (views >= APPROVAL_QUEUE_INPUTS) return { ...out, inputDeferred: true as const };
+      views++;
+      const view = this.inputView(entry.runId, request);
+      return view ? { ...out, input: view } : out;
+    });
   }
 
   /** User tables in this actuator's database (excluding runtime, SQLite, Cloudflare and Miniflare internals). */

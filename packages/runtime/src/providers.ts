@@ -1,4 +1,3 @@
-import { APPROVAL_INPUT_CHAT_CHARS, approvalInputLines } from "./approval-input.js";
 import type { Bill, CreateBillRequest, HttpProvider, MessageReceipt, MessagingProvider, OwnerNotifier, PaymentProvider, Providers } from "@actuate/sdk";
 
 /**
@@ -49,8 +48,9 @@ export function consoleMessaging(log: (line: string) => void = console.log): Mes
   return {
     async send(to, text, options): Promise<MessageReceipt> {
       const id = `dev-msg-${++n}`;
-      // An approval notification's input, as a chat provider would show it beside the message (redacted already).
-      const input = options?.approval?.input !== undefined ? `\n${approvalInputLines(options.approval.input, APPROVAL_INPUT_CHAT_CHARS + 120)}` : "";
+      // An approval notification's input (showInput: "notify"), after the links, as a chat provider shows it.
+      const shown = options?.approval?.input?.text;
+      const input = typeof shown === "string" ? `\n\nInput:\n${shown || "too long to show here; open the link to see it."}` : "";
       log(`\n📨  [dev messaging → ${to}${options?.channel ? ` via ${options.channel}` : ""}]\n${text}${input}\n`);
       return { id, channel: options?.channel ?? "console" };
     },

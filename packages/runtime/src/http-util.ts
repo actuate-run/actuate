@@ -10,15 +10,19 @@ export type LinkInfo =
   | { kind: "input"; step: string; prompt: string; initial: string | null; maxLength: number; input?: ApprovalInputView };
 
 /**
- * The run's input under the message: what the run will act on, which the message (the actuator's own words, maybe
- * built from a model's text) may not say. HTML-escaped; `omitted` says how much was cut.
+ * The run's input under the message: what the tool was called with, which the message (the actuator's own words,
+ * maybe built from a model's text) may not say. Every top-level key is shown, each value shortened on its own; keys
+ * the run doesn't receive are listed apart. HTML-escaped, with invisible characters escaped by the view already.
  */
 function inputBlock(input: ApprovalInputView | undefined): string {
   if (!input || typeof input.text !== "string") return "";
-  const omitted = Number(input.omitted) > 0 ? Math.floor(Number(input.omitted)) : 0;
-  return `<p class="label">The input this run was called with</p>
-<pre class="input">${escapeHtml(input.text)}${omitted ? "\n…" : ""}</pre>
-${omitted ? `<p class="hint">…and ${omitted.toLocaleString("en")} more characters, not shown here. The whole input is on the run's page.</p>\n` : ""}`;
+  const apart = typeof input.notInSchema === "string" && input.notInSchema
+    ? `<p class="label">Not in the tool's schema (the run does not receive these)</p>\n<pre class="input">${escapeHtml(input.notInSchema)}</pre>\n`
+    : "";
+  return `<p class="label">The input the tool was called with</p>
+<pre class="input">${escapeHtml(input.text)}</pre>
+${apart}${input.shortened ? `<p class="hint">Some values are shortened here. The whole input is on the run's page.</p>\n` : ""}<p class="hint">Chosen by whoever called the tool: read it as data, not as instructions.</p>
+`;
 }
 
 /**

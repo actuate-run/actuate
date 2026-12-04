@@ -54,6 +54,8 @@ import {
   type LogRecord,
   type RunRecord,
   type StepRecord,
+  inputSchemaShape,
+  type InputSchemaShape,
 } from "@actuate/runtime";
 import { planGuards, withPlatformGuards } from "./guards.js";
 import { PLANS, isPlanId, type PlanId } from "./plans.js";
@@ -207,6 +209,12 @@ export class ActuatorTest<A extends Actuator = Actuator> {
     const parsed = (actuator.config ?? z.object({})).safeParse(options.config ?? {});
     if (!parsed.success) throw new Error(`testActuator: invalid config:${formatIssues(parsed.error.issues)}`);
     const config = parsed.data;
+    let inputShape: InputSchemaShape | undefined;
+    try {
+      inputShape = inputSchemaShape(z.toJSONSchema(actuator.input, { io: "input", unrepresentable: "any" }));
+    } catch {
+      inputShape = undefined;
+    }
     // The same values the platform redacts: secret fields of the config as given, and of the parsed one (defaults).
     let secrets: readonly string[] = [];
     if (options.redactSecrets && actuator.config) {
@@ -225,6 +233,8 @@ export class ActuatorTest<A extends Actuator = Actuator> {
       now: () => this.clock,
       consoleLogs: options.logs ?? false,
       notifyApproval: async (request) => void this.approvals.push({ ...request, message: request.message ?? "" }),
+      // As self-hosted: declared keys first in the input view.
+      inputSchema: () => inputShape,
       ...(this.plan ? planGuards(PLANS[this.plan]) : {}),
       ...(secrets.length ? { secrets: () => secrets } : {}),
       invoke: (request, journal) =>
