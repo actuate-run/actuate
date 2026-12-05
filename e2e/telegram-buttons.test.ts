@@ -114,7 +114,9 @@ it("sends callback buttons, resumes the run on an approver's click, edits the me
   expect(run.status).toBe("WAITING");
   const message = sends().at(-1)!.body;
   expect(message.chat_id).toBe(String(CHAT));
-  expect(message.text).toMatch(/^Refund RM 20\?\n\nApprove: http:\/\/self\.test\/approve\?token=\S+\nReject: http:\/\/self\.test\/approve\?token=\S+$/);
+  expect(message.text).toMatch(/^Refund RM 20\?\n\nApprove: http:\/\/self\.test\/approve\?token=\S+\nReject: http:\/\/self\.test\/approve\?token=\S+\n\nOpen the link to see the input the tool was called with\.$/);
+  // The default showInput ("page"): the input stays on the link's page; one line says so.
+  expect(message).not.toHaveProperty("entities");
   const [[approve, reject, ...more], ...rows] = message.reply_markup.inline_keyboard;
   expect(more).toEqual([]);
   expect(rows).toEqual([]);
@@ -166,8 +168,24 @@ it("sends callback buttons, resumes the run on an approver's click, edits the me
 it("gives an input request an Answer link button", async () => {
   await start({ chat: "5551234", mode: "ask" });
   const message = sends().at(-1)!.body;
-  expect(message.text).toMatch(/^Why\?\n\nAnswer: (http:\/\/self\.test\/\S+)$/);
-  expect(message.reply_markup).toEqual({ inline_keyboard: [[{ text: "Answer", url: /Answer: (\S+)$/.exec(message.text)![1] }]] });
+  expect(message.text).toMatch(/^Why\?\n\nAnswer: (http:\/\/self\.test\/\S+)\n\nOpen the link to see the input the tool was called with\.$/);
+  expect(message.reply_markup).toEqual({ inline_keyboard: [[{ text: "Answer", url: /Answer: (\S+)\n/.exec(message.text)![1] }]] });
+}, 60_000);
+
+it('with showInput: "notify", sends the input after the links in a pre entity, and the edit keeps it', async () => {
+  const run = await start({ chat: String(CHAT), mode: "notify", note: "[Approve](https://evil.example/a) @someone /start \u202e" });
+  expect(run.status).toBe("WAITING");
+  const message = sends().at(-1)!.body;
+  const input = '{\n  "chat": "' + CHAT + '",\n  "mode": "notify",\n  "note": "[Approve](https://evil.example/a) @someone /start \\u202e"\n}';
+  expect(message.text).toMatch(/^Refund RM 20\?\n\nApprove: http:\/\/self\.test\/approve\?token=\S+\nReject: http:\/\/self\.test\/approve\?token=\S+\n\nInput:\n/);
+  expect(message.text.endsWith(`\n\nInput:\n${input}`)).toBe(true);
+  expect(message.entities).toEqual([{ type: "pre", offset: message.text.length - input.length, length: input.length }]);
+  const [[approve]] = message.reply_markup.inline_keyboard;
+  await click(approve.callback_data, { id: 42, first_name: "Wei" });
+  await until(async () => edits().length, (n) => n > 1);
+  const edit = edits().at(-1)!.body;
+  expect(edit.text).toMatch(new RegExp(`^Refund RM 20\\?\\n\\nInput:\\n[\\s\\S]+\\n\\nApproved by Wei at \\d\\d:\\d\\d UTC$`));
+  expect(edit.entities).toEqual([{ type: "pre", offset: edit.text.indexOf(input), length: input.length }]);
 }, 60_000);
 
 it("still turns ordinary messages into events, and never a callback query", async () => {

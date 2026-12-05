@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { defineActuator, secret, z } from "@actuate/sdk";
 import { describeActuator } from "../src/load.js";
 import { httpAllowProblems, idempotencyKeyProblems, platformChecks, regexProblems } from "../src/platform-checks.js";
-import { PLANS, planFromAccount } from "../src/plans.js";
+import { PLANS, planAllowsProvider, planFromAccount } from "../src/plans.js";
 
 const base = {
   name: "t",
@@ -41,16 +41,34 @@ describe("platform deploy checks", () => {
   });
 
   it("checks capabilities against the plan", () => {
-    const def = { ...base, capabilities: ["messaging", "http"], http: { allow: ["api.example.com"] }, optionalCapabilities: ["llm"] };
+    const def = { ...base, capabilities: ["payment", "http"], http: { allow: ["api.example.com"] }, optionalCapabilities: ["llm"] };
     expect(check(def as never)).toEqual([
-      "error:plan-capability:The Sandbox plan cannot use messaging. Upgrade to Maker to use providers.",
+      "error:plan-capability:The Sandbox plan cannot use payment. Upgrade to Maker for payment providers.",
       "warning:plan-capability:The Sandbox plan has no llm providers, so ctx.llm will be undefined.",
     ]);
     expect(check(def as never, { plan: PLANS.maker })).toEqual([]);
+    // The Sandbox sends messages (through Telegram or a custom webhook).
+    expect(check({ ...base, capabilities: ["messaging", "http"], http: { allow: ["api.example.com"] } } as never)).toEqual([]);
+  });
+
+  it("counts only providers of a kind the plan allows", () => {
+    const def = { ...base, capabilities: ["messaging"] };
+    const telegram = { capability: "messaging", kind: "telegram" };
+    const slack = { capability: "messaging", kind: "slack" };
+    expect(check(def as never, { account: { configuredProviders: [telegram] } })).toEqual([]);
+    expect(check(def as never, { account: { configuredProviders: [{ capability: "messaging", kind: "custom-webhook" }, slack] } })).toEqual([]);
+    // A Slack channel kept from Maker doesn't count on the Sandbox; the platform's wording says which kinds do.
+    expect(check(def as never, { account: { configuredProviders: [slack], configuredCapabilities: ["messaging"] } })).toEqual([
+      "error:provider-missing:No provider configured for: messaging. Add one in the dashboard (Settings → Providers) first. The Sandbox plan uses Telegram or a custom webhook for messaging.",
+    ]);
+    expect(check(def as never, { plan: PLANS.maker, account: { configuredProviders: [slack] } })).toEqual([]);
+    expect(check(def as never, { account: { configuredProviders: [] } })).toEqual([
+      "error:provider-missing:No provider configured for: messaging. Add one in the dashboard (Settings → Providers) first.",
+    ]);
   });
 
   it("only warns about the plan's own rules when the plan is just the default", () => {
-    const def = { ...base, capabilities: ["messaging"], cron: ["*/10 * * * *"] };
+    const def = { ...base, capabilities: ["payment"], cron: ["*/10 * * * *"] };
     const issues = check(def as never, { planDefaulted: true });
     expect(issues).toHaveLength(2);
     for (const i of issues) {
@@ -208,5 +226,19 @@ describe("platform deploy checks", () => {
     expect(plan).toMatchObject({ id: "sandbox", maxSleepMs: null, limits: { cronsPerActuator: 9, minCronIntervalMinutes: 60 } });
     expect(planFromAccount({ plan: "enterprise" })).toBeNull();
     expect(planFromAccount({ plan: "maker" })).toEqual(PLANS.maker);
+  });
+
+  it("reads the plan's provider kinds and daily message cap from the account", () => {
+    expect(PLANS.sandbox).toMatchObject({ capabilities: ["messaging", "http"], providerKinds: { messaging: ["telegram", "custom-webhook"] }, limits: { messagesPerDay: 50 } });
+    expect(planAllowsProvider(PLANS.sandbox, "messaging", "telegram")).toBe(true);
+    expect(planAllowsProvider(PLANS.sandbox, "messaging", "slack")).toBe(false);
+    expect(planAllowsProvider(PLANS.sandbox, "payment", "stripe")).toBe(false);
+    expect(planAllowsProvider(PLANS.maker, "messaging", "slack")).toBe(true);
+    const raised = planFromAccount({ plan: "sandbox", planDetails: { providerKinds: { messaging: ["telegram"] }, limits: { messagesPerDay: 200 } } })!;
+    expect(raised).toMatchObject({ providerKinds: { messaging: ["telegram"] }, limits: { messagesPerDay: 200 } });
+    // An older platform sends neither: the mirror's values stand. A malformed list is ignored.
+    expect(planFromAccount({ plan: "sandbox", planDetails: {} })).toMatchObject({ providerKinds: PLANS.sandbox.providerKinds, limits: { messagesPerDay: 50 } });
+    expect(planFromAccount({ plan: "sandbox", planDetails: { providerKinds: { messaging: "telegram" } } })!.providerKinds).toEqual(PLANS.sandbox.providerKinds);
+    expect(planFromAccount({ plan: "maker", planDetails: { limits: { messagesPerDay: null } } })!.limits.messagesPerDay).toBeNull();
   });
 });

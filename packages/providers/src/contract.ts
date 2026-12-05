@@ -303,18 +303,39 @@ export function clickOutcomeText(outcome: ClickOutcome): string {
 
 const LINK_LINE = /^\s*(?:approve|reject|answer)\s*:\s*<?https?:\/\//i;
 const TOKEN_URL = /https?:\/\/\S*[?&]token=/i;
+/**
+ * The line a notification carries where it doesn't show the input (the runtime's INPUT_ON_PAGE_LINE): always with
+ * `showInput: "page"`, and with `"notify"` until a provider that renders the input puts the input in its place.
+ */
+export const INPUT_ON_PAGE_LINE = "Open the link to see the input the tool was called with.";
+
+/** `text` without the trailing {@link INPUT_ON_PAGE_LINE}, for a provider that shows the input in its place. */
+export function withoutInputOnPageLine(text: string): string {
+  return text.endsWith(`\n\n${INPUT_ON_PAGE_LINE}`) ? text.slice(0, -(INPUT_ON_PAGE_LINE.length + 2)) : text;
+}
 
 /**
  * The message text without the lines that carry signed links ("Approve: https://...", "Reject: ...",
- * "Answer: ...", or any line with a `?token=` URL), blank runs collapsed: what an edited message keeps.
+ * "Answer: ...", or any other line with a `?token=` URL) and without the "open the link to see the input" line,
+ * which no longer applies, blank runs collapsed: what an edited message keeps. The run's input, which notifications
+ * put last under "Input:", is kept whole whatever it holds (a `?token=` URL in it included): it is the record of
+ * what was decided.
  */
 export function withoutLinkLines(text: string): string {
-  return String(text ?? "")
+  const all = String(text ?? "");
+  // The input block follows the links, so only an "Input:" after the last link line starts it.
+  let afterLinks = 0;
+  for (const m of all.matchAll(/^.*$/gm)) if (LINK_LINE.test(m[0])) afterLinks = m.index! + m[0].length;
+  const at = afterLinks > 0 ? all.indexOf("\n\nInput:", afterLinks) : -1;
+  const head = at < 0 ? all : all.slice(0, at);
+  const input = at < 0 ? "" : all.slice(at);
+  const kept = head
     .split(/\r?\n/)
-    .filter((line) => !LINK_LINE.test(line) && !TOKEN_URL.test(line))
+    .filter((line) => !LINK_LINE.test(line) && !TOKEN_URL.test(line) && line.trim() !== INPUT_ON_PAGE_LINE)
     .join("\n")
     .replace(/\n{3,}/g, "\n\n")
     .trim();
+  return input ? `${kept}${input}`.trim() : kept;
 }
 
 /** The edited message for a decided click: the original text without its link lines, then "Approved by ... at HH:MM UTC". */

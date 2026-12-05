@@ -9,7 +9,7 @@ const runtime = createRuntime(actuator, {
       : {
           notify: async (m) => ({
             sent: false,
-            reason: `${m.subject} / ${m.text.startsWith("Refund ") ? "message" : "no message"} / ${/Approve: \S+\/approve\?token=\S+\nReject: \S+\/approve\?token=\S+$/.test(m.text) ? "links" : "no links"} / ${m.idempotencyKey === `approval:${m.runId}:ok` ? "keyed" : m.idempotencyKey}`,
+            reason: `${m.subject} / ${m.text.startsWith("Refund ") ? "message" : "no message"} / ${/Approve: \S+\/approve\?token=\S+\nReject: \S+\/approve\?token=\S+\n\n/.test(m.text) ? "links" : "no links"} / ${m.text.endsWith("\n\nOpen the link to see the input the tool was called with.") ? "page line" : "no page line"} / ${m.idempotencyKey === `approval:${m.runId}:ok` ? "keyed" : m.idempotencyKey}`,
           }),
         },
 });

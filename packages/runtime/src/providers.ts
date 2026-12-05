@@ -48,7 +48,10 @@ export function consoleMessaging(log: (line: string) => void = console.log): Mes
   return {
     async send(to, text, options): Promise<MessageReceipt> {
       const id = `dev-msg-${++n}`;
-      log(`\n📨  [dev messaging → ${to}${options?.channel ? ` via ${options.channel}` : ""}]\n${text}\n`);
+      // An approval notification's input (showInput: "notify"), after the links, as a chat provider shows it.
+      const shown = options?.approval?.input?.text;
+      const input = typeof shown === "string" ? `\n\nInput:\n${shown || "too long to show here; open the link to see it."}` : "";
+      log(`\n📨  [dev messaging → ${to}${options?.channel ? ` via ${options.channel}` : ""}]\n${text}${input}\n`);
       return { id, channel: options?.channel ?? "console" };
     },
   };

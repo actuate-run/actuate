@@ -340,6 +340,7 @@ class Pass {
 
     waitForApproval: async (name: string, options: WaitForApprovalOptions = {}): Promise<ApprovalResult | null> => {
       checkNotify(`ctx.step.waitForApproval("${name}")`, options?.notify);
+      checkShowInput(`ctx.step.waitForApproval("${name}")`, options?.showInput);
       this.enter("waitForApproval", name);
       const existing = this.rows.get(name);
       const resolved = await this.resolveWait(name, existing);
@@ -347,12 +348,13 @@ class Pass {
 
       const expiresAt = this.waitDeadline(name, parseDuration(options.timeout ?? DEFAULT_APPROVAL_TIMEOUT))!;
       await this.write(
-        // While waiting, output_json holds the request so the approval queue can show what is being approved.
+        // While waiting, output_json holds the request so the approval queue can show what is being approved, and
+        // whether it shows the run's input (stored once, so a later deploy can't change what this request shows).
         this.row(name, {
           status: "WAITING_APPROVAL",
           event: approvalEventKey(this.request.runId, name),
           wake_at: expiresAt,
-          output_json: toJson({ message: options.message ?? null }),
+          output_json: toJson({ message: options.message ?? null, ...storedShowInput(options.showInput) }),
         }),
       );
       await this.journal.requestApproval(name, { ...options, expiresAt, kind: "approval" });
@@ -362,6 +364,7 @@ class Pass {
     waitForInput: async (name: string, options: WaitForInputOptions): Promise<InputResult | null> => {
       if (!options?.prompt) throw new ActuatorError(`ctx.step.waitForInput("${name}") needs a prompt.`);
       checkNotify(`ctx.step.waitForInput("${name}")`, options.notify);
+      checkShowInput(`ctx.step.waitForInput("${name}")`, options.showInput);
       this.enter("waitForInput", name);
       const existing = this.rows.get(name);
       const resolved = await this.resolveWait(name, existing);
@@ -374,7 +377,7 @@ class Pass {
           status: "WAITING_INPUT",
           event: approvalEventKey(this.request.runId, name),
           wake_at: expiresAt,
-          output_json: toJson({ prompt: options.prompt, initial: options.initial ?? null, maxLength }),
+          output_json: toJson({ prompt: options.prompt, initial: options.initial ?? null, maxLength, ...storedShowInput(options.showInput) }),
         }),
       );
       await this.journal.requestApproval(name, {
@@ -382,6 +385,7 @@ class Pass {
         kind: "input",
         message: options.prompt,
         ...(options.notify ? { notify: options.notify } : {}),
+        ...storedShowInput(options.showInput),
       });
       this.suspend(`waiting for input "${name}"`);
     },
@@ -658,6 +662,21 @@ async function fitKey(key: string): Promise<string> {
 function checkNotify(call: string, notify: unknown): void {
   const target = notifyTarget(notify);
   if ("error" in target) throw new ActuatorError(`${call}: ${target.error}.`);
+}
+
+/** `showInput` is `"page"`, `"notify"` or `false` when given: anything else fails the step's call, like a malformed `notify`. */
+function checkShowInput(call: string, showInput: unknown): void {
+  if (showInput !== undefined && showInput !== "page" && showInput !== "notify" && showInput !== false) {
+    throw new ActuatorError(`${call}: showInput must be "page", "notify" or false.`);
+  }
+}
+
+/**
+ * What a waiting row's request records about `showInput`: only `"notify"` and `false` are written, so a request with
+ * the default (`"page"`) is stored exactly as 0.6 stored it, and a row written by 0.6 reads as `"page"`.
+ */
+function storedShowInput(showInput: unknown): { showInput?: "notify" | false } {
+  return showInput === "notify" || showInput === false ? { showInput } : {};
 }
 
 /**

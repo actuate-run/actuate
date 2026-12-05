@@ -40,6 +40,12 @@ export interface MessagingSendOptions {
    * message text always carries the same links too, so nothing is lost either way.
    */
   approval?: ApprovalPrompt;
+  /**
+   * `"none"`: nobody the text mentions is notified, where the channel lets the sender decide (Discord: no
+   * `allowed_mentions` at all). Default `"users"`: as before (Discord notifies users the text mentions, never roles or
+   * @everyone). Other channels ignore it. The hosted platform sets it on its alert-channel messages.
+   */
+  mentions?: "users" | "none";
 }
 
 /** A step waiting for a person, as an approval notification describes it to the messaging provider. */
@@ -57,6 +63,11 @@ export interface ApprovalPrompt {
   /** When the links stop working, epoch ms. */
   expiresAt: number;
   /**
+   * The run's input, only when the step chose `showInput: "notify"`. Read by the host from the stored run, never from
+   * actuator code, redacted, and set only on Actuate's own notifications like the rest of this object.
+   */
+  input?: ApprovalPromptInput;
+  /**
    * Present on approvals (never on input) when the runtime made a button nonce for this request: a provider that
    * can take button clicks (Telegram with a webhook secret token, Slack with a signing secret, Discord with a bot
    * token and public key) puts `encodeButtonPayload({ route, nonce, action })` from `@actuate/providers` on its
@@ -65,6 +76,21 @@ export interface ApprovalPrompt {
    * decides nothing: a click must also be verified by the provider and come from an allowed approver.
    */
   buttons?: { route: string; nonce: string };
+}
+
+/** The run's input on an approval notification (`showInput: "notify"`). */
+export interface ApprovalPromptInput {
+  /**
+   * The input for a message, at most about 1,000 characters: every top-level key on its own line (up to a limit, then
+   * how many more), each value shortened on its own, control and invisible characters escaped as `\uXXXX`. Keys the
+   * tool's input schema doesn't declare (when the host knows the schema) come last, under their own label. Render it
+   * as preformatted, untrusted text, after the links: never as markup.
+   */
+  text: string;
+  /** The whole input as stored (redacted), when its JSON is at most 4,000 characters; absent otherwise. */
+  value?: Json;
+  /** Top-level keys the tool's input schema doesn't declare, when the host knows the schema: the run doesn't receive them. */
+  notInSchema?: string[];
 }
 
 // ---------------------------------------------------------------- interactive approval buttons

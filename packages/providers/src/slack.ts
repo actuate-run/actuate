@@ -17,13 +17,14 @@ import {
   parseButtonPayload,
   textReply,
   timingSafeEqual,
+  withoutInputOnPageLine,
   type ApproverRules,
   type ButtonClick,
   type ClickOutcome,
   type ProviderDefinition,
   type ProviderReply,
 } from "./contract.js";
-import { escapeSlack, htmlToSlack } from "./chat-format.js";
+import { INPUT_TOO_LONG_LINE, escapeSlack, htmlToSlack, promptInputText } from "./chat-format.js";
 import { optionalString, parseWith, ProviderApiError, requestJson } from "./util.js";
 
 const APPROVER_RULES: ApproverRules = { provider: "Slack", user: /^[UW][A-Z0-9]{2,}$/, userHint: "Slack member IDs (U... or W...)" };
@@ -54,6 +55,38 @@ export const SLACK_ACTION_ID_MAX = 255;
 export const SLACK_BUTTON_URL_MAX = 3000;
 /** A section block's `text`, 1 to 3000 characters. */
 export const SLACK_SECTION_TEXT_MAX = 3000;
+/** The block_id of the block that holds an approval's input. */
+export const SLACK_INPUT_BLOCK_ID = "actuate_input";
+/** Characters of input a rich_text block holds here (the runtime's input text is at most about 1,000). */
+const SLACK_INPUT_MAX = 2_900;
+
+/**
+ * The run's input as its own block: "Input:" then the text preformatted (rich_text_preformatted), never mrkdwn, so
+ * nothing in it renders as a link, mention or formatting, and never split across blocks. Slack's `text` (the
+ * notification, and what goes alone if Slack refuses the blocks) doesn't carry it.
+ */
+export function slackInputBlock(inputText: string): Block {
+  const body = inputText && inputText.length <= SLACK_INPUT_MAX ? inputText : INPUT_TOO_LONG_LINE.slice("Input: ".length);
+  return {
+    type: "rich_text",
+    block_id: SLACK_INPUT_BLOCK_ID,
+    elements: [
+      { type: "rich_text_section", elements: [{ type: "text", text: "Input:", style: { bold: true } }] },
+      { type: "rich_text_preformatted", elements: [{ type: "text", text: body }] },
+    ],
+  };
+}
+
+/** The input text of a message's input block, from a click's `message.blocks`, or null. */
+function inputOfBlocks(blocks: unknown): string | null {
+  if (!Array.isArray(blocks)) return null;
+  const block = blocks.find((b) => b && typeof b === "object" && (b as { block_id?: unknown }).block_id === SLACK_INPUT_BLOCK_ID) as
+    | { elements?: Array<{ type?: unknown; elements?: Array<{ text?: unknown }> }> }
+    | undefined;
+  const pre = block?.elements?.find((e) => e?.type === "rich_text_preformatted");
+  const text = pre?.elements?.map((e) => (typeof e?.text === "string" ? e.text : "")).join("");
+  return typeof text === "string" && text ? text.slice(0, SLACK_INPUT_MAX) : null;
+}
 /** Blocks in one message. */
 const SLACK_MAX_BLOCKS = 50;
 /** Slack rejects requests whose timestamp is more than five minutes from now (replay protection). */
@@ -99,6 +132,8 @@ function button(text: string, actionId: string, extra: { value?: string; url?: s
  * url button. A url over Slack's 3000-character limit gets no button (the link is still in the text).
  */
 export function slackApprovalBlocks(body: string, approval: ApprovalPrompt, interactive: boolean): Block[] {
+  const inputText = promptInputText(approval);
+  const input = inputText === null ? [] : [slackInputBlock(inputText)];
   const elements: Block[] = [];
   if (approval.kind === "input") {
     const answer = approval.answerUrl ? button("Answer", SLACK_ACTION_IDS.answerLink, { url: approval.answerUrl, style: "primary" }) : null;
@@ -114,7 +149,11 @@ export function slackApprovalBlocks(body: string, approval: ApprovalPrompt, inte
     const reject = approval.rejectUrl ? button("Reject", SLACK_ACTION_IDS.rejectLink, { url: approval.rejectUrl, style: "danger" }) : null;
     for (const b of [approve, reject]) if (b) elements.push(b);
   }
-  const blocks = sections(body, elements.length ? SLACK_MAX_BLOCKS - 1 : SLACK_MAX_BLOCKS);
+  // With the input in its block, the text's "open the link" line (kept in `text`, for when the blocks are refused) goes.
+  const shownBody = input.length ? withoutInputOnPageLine(body) : body;
+  const blocks = sections(shownBody, SLACK_MAX_BLOCKS - input.length - (elements.length ? 1 : 0));
+  // The links (in the text sections) first, the input after them, then the buttons.
+  blocks.push(...input);
   if (elements.length) blocks.push({ type: "actions", block_id: "actuate_approval", elements });
   return blocks;
 }
@@ -142,7 +181,7 @@ export async function verifySlackSignature(signingSecret: string, headers: Heade
 interface BlockActionsPayload {
   type?: unknown;
   user?: { id?: unknown; name?: unknown; username?: unknown };
-  message?: { text?: unknown };
+  message?: { text?: unknown; blocks?: unknown };
   response_url?: unknown;
   actions?: Array<{ action_id?: unknown; value?: unknown }>;
 }
@@ -174,6 +213,8 @@ function ourAction(payload: BlockActionsPayload) {
 interface SlackClickContext {
   responseUrl: string | null;
   text: string;
+  /** The text of the message's input block, kept in the decided message as a record of what was decided. */
+  input?: string | null;
 }
 
 /** Slack's response URLs (hooks.slack.com, or GovSlack's hooks.slack-gov.com). Nothing else is ever posted to. */
@@ -184,15 +225,17 @@ function clickContext(click: ButtonClick): SlackClickContext {
   return {
     responseUrl: typeof c.responseUrl === "string" && RESPONSE_URL.test(c.responseUrl) ? c.responseUrl : null,
     text: typeof c.text === "string" ? c.text : "",
+    input: typeof c.input === "string" ? c.input : null,
   };
 }
 
 /** The response_url body for a click's outcome: the decided message in place of the original, or an ephemeral note to the clicker. */
-export function slackResponseBody(outcome: ClickOutcome, originalText: string): Record<string, unknown> {
+export function slackResponseBody(outcome: ClickOutcome, originalText: string, inputText: string | null = null): Record<string, unknown> {
   if (outcome.status === "decided") {
     // The original is Slack mrkdwn already; only the clicker's name is new text, so only it is escaped.
     const text = decidedMessageText(originalText, { ...outcome, status: "decided", by: escapeSlack(outcome.by) });
-    return { replace_original: true, text, blocks: sections(text, SLACK_MAX_BLOCKS) };
+    const input = inputText ? [slackInputBlock(inputText)] : [];
+    return { replace_original: true, text, blocks: [...sections(text, SLACK_MAX_BLOCKS - input.length), ...input] };
   }
   return { response_type: "ephemeral", replace_original: false, text: escapeSlack(clickOutcomeText(outcome)) };
 }
@@ -246,6 +289,7 @@ export const slack: ProviderDefinition<SlackCredentials, "messaging"> = {
       async send(to, text, options) {
         // Idempotency: neither chat.postMessage nor incoming webhooks take an idempotency key, so
         // options.idempotencyKey is unused. A retried send can post twice.
+        // An approval's input (showInput: "notify") goes in its own block after the text (slackApprovalBlocks), not in it.
         const body = options?.format === "html" ? htmlToSlack(text) : escapeSlack(text);
         // An approval or question: Block Kit buttons, with `text` (links included) as the notification fallback.
         const approval = options?.approval;
@@ -312,6 +356,8 @@ export const slack: ProviderDefinition<SlackCredentials, "messaging"> = {
       responseUrl: typeof payload.response_url === "string" ? payload.response_url : null,
       text: typeof payload.message?.text === "string" ? payload.message.text : "",
     };
+    const input = inputOfBlocks(payload.message?.blocks);
+    if (input) context.input = input;
     return { click: { ...pressed, actor: { id, ...(named ? { name: named } : {}) }, context: { ...context } } };
   },
 
@@ -323,7 +369,7 @@ export const slack: ProviderDefinition<SlackCredentials, "messaging"> = {
    * note only the clicker sees. Errors name no URL.
    */
   respondInteraction(click, outcome, _credentials, ctx) {
-    const { responseUrl, text } = clickContext(click);
+    const { responseUrl, text, input } = clickContext(click);
     if (!responseUrl) return { reply: ACK };
     const fetcher = ctx.fetch; // called unbound (workerd)
     return {
@@ -334,7 +380,7 @@ export const slack: ProviderDefinition<SlackCredentials, "messaging"> = {
           res = await fetcher(responseUrl, {
             method: "POST",
             headers: { "content-type": "application/json; charset=utf-8" },
-            body: JSON.stringify(slackResponseBody(outcome, text)),
+            body: JSON.stringify(slackResponseBody(outcome, text, input ?? null)),
           });
         } catch {
           throw new Error("Slack response_url request failed");

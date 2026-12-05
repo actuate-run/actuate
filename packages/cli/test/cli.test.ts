@@ -1,9 +1,9 @@
-import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { fakeServer, runCli } from "./helpers.js";
+import { fakeServer, paidProject, runCli } from "./helpers.js";
 
 const fixture = fileURLToPath(new URL("./fixtures/project", import.meta.url));
 
@@ -42,20 +42,29 @@ describe("actuate check", () => {
   it("lints, and with --platform runs the deploy checks for a plan", async () => {
     const lint = await runCli(["check"], fixture);
     expect(lint).toMatchObject({ code: 0, out: expect.stringContaining("✓ No replay-safety problems found") });
+    // The fixture sends messages, which the Sandbox allows (through Telegram or a custom webhook).
     const sandbox = await runCli(["check", "--platform", "--plan", "sandbox", "--json"], fixture);
-    expect(sandbox.code).toBe(1);
-    expect(JSON.parse(sandbox.out)).toMatchObject({
-      errors: 1,
-      platform: { plan: "sandbox", planSource: "--plan", issues: [{ rule: "plan-capability", severity: "error" }] },
-    });
+    expect(sandbox.code).toBe(0);
+    expect(JSON.parse(sandbox.out)).toMatchObject({ errors: 0, platform: { plan: "sandbox", planSource: "--plan", issues: [] } });
     const maker = await runCli(["check", "--platform", "--plan", "maker"], fixture);
     expect(maker.code).toBe(0);
     expect(maker.out).toContain("✓ passes the platform's deploy checks");
     expect(maker.out).toContain("Deploy checks for the Maker plan (from --plan). The provider, actuator-count and deploy-budget checks need a login");
-    // --plan means the deploy checks, so it implies --platform.
-    const implied = await runCli(["check", "--plan", "sandbox", "--json"], fixture);
-    expect(implied.code).toBe(1);
-    expect(JSON.parse(implied.out)).toMatchObject({ ok: false, platform: { plan: "sandbox" } });
+    const paid = paidProject();
+    try {
+      const refused = await runCli(["check", "--platform", "--plan", "sandbox", "--json"], paid);
+      expect(refused.code).toBe(1);
+      expect(JSON.parse(refused.out)).toMatchObject({
+        errors: 1,
+        platform: { plan: "sandbox", planSource: "--plan", issues: [{ rule: "plan-capability", severity: "error", message: "The Sandbox plan cannot use payment. Upgrade to Maker for payment providers." }] },
+      });
+      // --plan means the deploy checks, so it implies --platform.
+      const implied = await runCli(["check", "--plan", "sandbox", "--json"], paid);
+      expect(implied.code).toBe(1);
+      expect(JSON.parse(implied.out)).toMatchObject({ ok: false, platform: { plan: "sandbox" } });
+    } finally {
+      rmSync(paid, { recursive: true, force: true });
+    }
   });
 
   it("--offline skips the account even when logged in", async () => {
@@ -72,9 +81,14 @@ describe("actuate check", () => {
   });
 
   it("passes a fresh project that needs a paid plan when no plan was chosen, with a warning", async () => {
-    const res = await runCli(["check", "--platform"], fixture);
-    expect(res.code).toBe(0);
-    expect(res.out).toContain("warn   The Sandbox plan cannot use messaging. Upgrade to Maker to use providers. That is only the default plan here");
+    const paid = paidProject();
+    try {
+      const res = await runCli(["check", "--platform"], paid);
+      expect(res.code).toBe(0);
+      expect(res.out).toContain("warn   The Sandbox plan cannot use payment. Upgrade to Maker for payment providers. That is only the default plan here");
+    } finally {
+      rmSync(paid, { recursive: true, force: true });
+    }
   });
 
   it("exits 1 on replay-safety errors and reports them as JSON", async () => {

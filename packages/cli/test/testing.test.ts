@@ -43,6 +43,11 @@ describe("testActuator", () => {
     const run = await t.start(order);
     expect(run.status).toBe("WAITING");
     expect(t.approvals[0]).toMatchObject({ notify: "mgr", message: "Refund 20?", kind: "approval" });
+    // What the approver is shown beside the message: the run's input, as stored.
+    // With the default showInput ("page"), the request says so and carries no input; the queue shows it.
+    expect(t.approvals[0]!.showInput).toBe("page");
+    expect(t.approvals[0]).not.toHaveProperty("input");
+    expect(t.pending()[0]!.input).toEqual({ text: '{\n  "billId": "bill-9",\n  "amount": 20,\n  "phone": "+60123"\n}', shortened: false });
     await t.approve();
     expect(t.run(run.runId)).toMatchObject({ status: "COMPLETED", output: { status: "REFUNDED", refundId: "refund-1" }, passes: 2 });
     expect(t.refunds).toEqual([{ billId: "bill-9", amount: 20, idempotencyKey: `${run.runId}:refund` }]);

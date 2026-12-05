@@ -106,7 +106,7 @@ it("posts Block Kit buttons, resumes the run on a signed approver click and answ
 
   // The webhook post: the fallback text with its links, a section with the message, interactive buttons.
   const message = posted.at(-1)!;
-  expect(message.text).toMatch(/^Refund RM 20 to Aina\?\n\nApprove: http:\/\/self\.test\/approve\?token=\S+\nReject: http:\/\/self\.test\/approve\?token=\S+$/);
+  expect(message.text).toMatch(/^Refund RM 20 to Aina\?\n\nApprove: http:\/\/self\.test\/approve\?token=\S+\nReject: http:\/\/self\.test\/approve\?token=\S+\n\nOpen the link to see the input the tool was called with\.$/);
   expect(message.blocks[0]).toEqual({ type: "section", text: { type: "mrkdwn", text: message.text } });
   const [approve, reject] = message.blocks[1]!.elements!;
   expect(approve).toMatchObject({ action_id: "actuate_approve", style: "primary", text: { text: "Approve" } });

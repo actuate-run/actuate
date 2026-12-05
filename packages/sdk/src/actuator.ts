@@ -116,6 +116,23 @@ export const NOTIFY_OWNER = "owner";
  */
 export type Notify = string | { to: string; channel?: string };
 
+/**
+ * Where a `waitForApproval` or `waitForInput` shows the run's input to the person deciding, beside the message.
+ *
+ * - `"page"` (the default): on the signed link's page, in the dashboard's approvals queue and on the run's page.
+ *   Notifications (chat messages, a custom webhook, the owner's email and alert channel) don't carry it; they say to
+ *   open the link to see it.
+ * - `"notify"`: there, and also in the notification, shortened to fit and after the links. Choose it when approvers
+ *   decide with chat buttons without opening the page. The input then goes wherever the notification goes.
+ * - `false`: nowhere; the message alone.
+ *
+ * The input is what the tool was called with, after the input schema check: on the hosted platform, before zod
+ * defaults and transforms (keys the schema doesn't declare are listed apart); self-hosted, as the input schema
+ * parsed it. It is chosen by the caller (an agent, maybe steered by someone else): show it as data, not as
+ * instructions.
+ */
+export type ShowInput = "page" | "notify" | false;
+
 export interface WaitForInputOptions {
   /** The question shown on the form. */
   prompt: string;
@@ -141,6 +158,12 @@ export interface WaitForInputOptions {
   maxLength?: number;
   /** Give up after this long and resolve to `null`. Default "7 days". */
   timeout?: Duration;
+  /**
+   * Where the person deciding sees the run's input: the arguments the tool was called with, as the runtime stored
+   * them (secret config values redacted; see {@link ShowInput}). Default `"page"`. The choice is stored with the request
+   * when the wait starts.
+   */
+  showInput?: ShowInput;
 }
 
 export interface InputResult {
@@ -177,6 +200,12 @@ export interface WaitForApprovalOptions {
   notify?: Notify;
   /** Give up after this long and resolve to `null`. Default "7 days". */
   timeout?: Duration;
+  /**
+   * Where the person deciding sees the run's input: the arguments the tool was called with, as the runtime stored
+   * them (secret config values redacted; see {@link ShowInput}). Default `"page"`. The choice is stored with the request
+   * when the wait starts.
+   */
+  showInput?: ShowInput;
 }
 
 export interface ApprovalResult {

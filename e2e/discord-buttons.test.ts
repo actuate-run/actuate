@@ -106,7 +106,7 @@ it("decides the run on a signed click from an approver, and refuses the rest", a
   const message = sent.at(-1)!;
   expect(message.url).toBe(`https://discord.com/api/v10/channels/${CHANNEL}/messages`);
   expect(message.auth).toBe("Bot fake.bot.token");
-  expect(message.body.content).toMatch(/^Refund RM 20\?\n\nApprove: https:\/\/self\.test\/approve\?token=\S+\nReject: https:\/\/self\.test\/approve\?token=\S+$/);
+  expect(message.body.content).toMatch(/^Refund RM 20\?\n\nApprove: https:\/\/self\.test\/approve\?token=\S+\nReject: https:\/\/self\.test\/approve\?token=\S+\n\nOpen the link to see the input the tool was called with\.$/);
   const [approve, reject] = message.body.components[0].components;
   expect(approve).toMatchObject({ type: 2, style: 3, label: "Approve", custom_id: expect.stringMatching(/^ap1:local:[A-Za-z0-9_-]{16}:a$/) });
   expect(reject).toMatchObject({ type: 2, style: 4, label: "Reject", custom_id: approve.custom_id.replace(/:a$/, ":r") });

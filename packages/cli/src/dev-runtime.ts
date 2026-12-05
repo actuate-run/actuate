@@ -10,7 +10,7 @@
  */
 import { createRuntime, type ActuatorObjectInstance, type Runtime, type RuntimeEnv, type RuntimeOptions } from "@actuate/runtime/worker";
 import type { Actuator } from "@actuate/sdk";
-import { planGuards, withPlatformGuards } from "./guards.js";
+import { planGuards, restrictMessagingKinds, withPlatformGuards } from "./guards.js";
 import { PLANS, type PlanId } from "./plans.js";
 import { UsageTracker, type RunUsage } from "./usage.js";
 
@@ -101,6 +101,17 @@ export function createDevRuntime<E extends RuntimeEnv = RuntimeEnv>(actuator: Ac
     },
   });
   const { plan: _plan, refuseCapabilities: _refuse, ...runtimeOptions } = options;
+  // Messaging kinds the plan doesn't allow (a Slack or WhatsApp provider in .dev.vars on the Sandbox) are refused as
+  // the platform refuses them; only for a plan someone chose, like the capability refusals.
+  const provide = runtimeOptions.providers;
+  if (plan && options.refuseCapabilities !== false && provide) {
+    runtimeOptions.providers = (env, publicUrl) => {
+      const built = provide(env, publicUrl);
+      const listed = (env as Record<string, unknown>).ACTUATE_MESSAGING;
+      const kinds = typeof listed === "string" ? listed.split(",").map((k) => k.trim().toLowerCase()).filter(Boolean) : [];
+      return built.messaging ? { ...built, messaging: restrictMessagingKinds(built.messaging, kinds, plan) } : built;
+    };
+  }
   const runtime = createRuntime<E>(guarded, {
     ...runtimeOptions,
     ...(plan ? { guards: { ...planGuards(plan), ...runtimeOptions.guards } } : {}),

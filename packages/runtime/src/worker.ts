@@ -22,6 +22,7 @@ import { collectSecrets, mergeSecrets, redactSecrets } from "./secrets.js";
 import { deriveInputKey } from "./run-key.js";
 import { durableObjectSql } from "./sql.js";
 import { approvalPage, toCsv } from "./http-util.js";
+import { approvalMessageText, inputSchemaShape, withInputOnPageLine } from "./approval-input.js";
 
 export interface RuntimeEnv {
   ACTUATOR: DurableObjectNamespace;
@@ -173,6 +174,7 @@ function approvalPrompt(req: ApprovalRequest, actuatorName: string): ApprovalPro
     ...(req.message !== undefined ? { message: req.message } : {}),
     ...(req.kind === "input" ? { answerUrl: req.answerUrl! } : { approveUrl: req.approveUrl!, rejectUrl: req.rejectUrl! }),
     expiresAt: req.expiresAt,
+    ...(req.input !== undefined ? { input: req.input } : {}),
     ...(req.buttons ? { buttons: req.buttons } : {}),
   };
 }
@@ -192,6 +194,12 @@ function replyResponse(reply: string | ProviderReply): Response {
 
 export function createRuntime<E extends RuntimeEnv = RuntimeEnv>(actuator: Actuator, options: RuntimeOptions<E> = {}): Runtime<E> {
   const configSchema = actuator.config ?? z.object({});
+  let inputShape: ReturnType<typeof inputSchemaShape>;
+  try {
+    inputShape = inputSchemaShape(z.toJSONSchema(actuator.input, { io: "input", unrepresentable: "any" }));
+  } catch {
+    inputShape = undefined;
+  }
 
   class ActuatorObject extends DurableObject<E> {
     private manager!: RunManager;
@@ -228,6 +236,8 @@ export function createRuntime<E extends RuntimeEnv = RuntimeEnv>(actuator: Actua
               ? Promise.resolve({ status: "failed", error: { name: "ConfigError", message: this.configError } })
               : executePass(actuator, request, { journal, config: this.config, providers: this.getProviders(), ...this.getOwner() }),
           notifyApproval: (req) => this.notifyApproval(req),
+          // The stored input is the schema's parsed output here, so other keys only appear when the schema keeps them.
+          inputSchema: () => inputShape,
           // One actuator per worker: every button it sends routes back here. No messaging, no buttons to show.
           buttonRoute: () => (this.getProviders().messaging ? LOCAL_BUTTON_ROUTE : undefined),
           scheduleWake: async (at) => {
@@ -307,9 +317,9 @@ export function createRuntime<E extends RuntimeEnv = RuntimeEnv>(actuator: Actua
       const message = req.message ?? (req.kind === "input" ? `${actuator.name} needs your input` : `Approval needed: ${actuator.name} / ${req.step}`);
       const subject = req.kind === "input" ? `Input needed: ${actuator.name}` : `Approval needed: ${actuator.name}`;
       if (req.notify === NOTIFY_OWNER) {
-        // Reserved: never a messaging recipient. The message is cut, never the links, to fit a notifyOwner text.
-        const room = NOTIFY_OWNER_MAX_TEXT - links.length - 2;
-        const text = `${message.length > room ? `${message.slice(0, Math.max(room - 1, 0))}…` : message}\n\n${links}`;
+        // Reserved: never a messaging recipient. The message (and the input, which the manager redacted) are cut,
+        // never the links, to fit a notifyOwner text.
+        const text = approvalMessageText({ message, links, inputText: req.input?.text ?? null, ...(req.showInput !== undefined ? { showInput: req.showInput } : {}) }, NOTIFY_OWNER_MAX_TEXT);
         const owner = this.getOwner().owner;
         if (owner) {
           return owner.notify({ text, subject, runId: req.runId, actuator: actuator.name, idempotencyKey: `approval:${req.runId}:${req.step}` });
@@ -317,7 +327,9 @@ export function createRuntime<E extends RuntimeEnv = RuntimeEnv>(actuator: Actua
         console.log(`\n🔐  [approval requested for the owner] ${text}\n`);
         return { sent: false, reason: "no owner notifier is configured (createRuntime notifyOwner), so the links were printed to the worker's console" };
       }
-      const text = `${message}\n\n${links}`;
+      // The input itself goes on approval.input (showInput: "notify"), for the provider to put after the links; with
+      // the default "page", one line says where to see it.
+      const text = withInputOnPageLine(`${message}\n\n${links}`, req.showInput);
       const messaging = this.getProviders().messaging;
       if (req.notify && messaging) {
         const receipt = await messaging.send(req.notify, text, { subject, approval: approvalPrompt(req, actuator.name), ...(req.channel ? { channel: req.channel } : {}) });

@@ -1,6 +1,6 @@
 import { CAPABILITIES, NonRetryableError, type Actuator, type BaseContext, type Step, type StepInfo, type StepOptions } from "@actuate/sdk";
 import { checkActuatorSql, type PassLimits } from "@actuate/runtime";
-import { PASS_LIMITS, type PlanRules } from "./plans.js";
+import { PASS_LIMITS, capabilityRefusal, messagingKindRefusal, type PlanRules } from "./plans.js";
 import type { UsageTracker } from "./usage.js";
 
 /** The per-pass limits, as numbers (PASS_LIMITS holds the platform's values). */
@@ -152,7 +152,7 @@ function guardContext(ctx: BaseContext, pass: PassGuard, limits: Limits, options
   for (const cap of CAPABILITIES) {
     if (plan && !plan.capabilities.includes(cap) && cap in source) {
       if ((actuator.optionalCapabilities as readonly string[] | undefined)?.includes(cap)) out[cap] = undefined;
-      else out[cap] = refusedProvider(`The ${plan.name} plan cannot use ${cap}. Upgrade to Maker to use providers.`, pass);
+      else out[cap] = refusedProvider(capabilityRefusal(plan, [cap]), pass);
       continue;
     }
     const provider = source[cap];
@@ -256,4 +256,28 @@ function guardProvider(cap: string, provider: object, pass: PassGuard): object {
       };
     },
   });
+}
+
+/**
+ * `messaging` limited to the kinds the plan allows, as the platform limits it (the Sandbox: Telegram and a custom
+ * webhook). `configured`: the kinds behind it, default first (`ACTUATE_MESSAGING` in `.dev.vars`). A send resolves its
+ * channel as `combineMessaging` does (`options.channel` by kind or channel name, else the default) and is refused with
+ * the platform's wording when that kind isn't allowed. The daily message cap is the platform's alone.
+ */
+export function restrictMessagingKinds<M extends { send(to: string, text: string, options?: { channel?: string }): Promise<unknown> }>(
+  messaging: M,
+  configured: readonly string[],
+  plan: Pick<PlanRules, "name" | "capabilities" | "providerKinds">,
+): M {
+  if (!plan.providerKinds?.messaging || configured.length === 0) return messaging;
+  const channel = (kind: string) => (kind === "resend" ? "email" : kind);
+  return {
+    ...messaging,
+    send: (to: string, text: string, options?: { channel?: string }) => {
+      const wanted = options?.channel?.trim().toLowerCase();
+      const kind = wanted ? configured.find((k) => k === wanted || channel(k) === wanted) : configured[0];
+      const refusal = kind ? messagingKindRefusal(plan, kind) : null;
+      return refusal ? Promise.reject(new Error(refusal)) : messaging.send(to, text, options);
+    },
+  } as M;
 }

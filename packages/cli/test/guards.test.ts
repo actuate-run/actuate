@@ -2,8 +2,8 @@ import { DatabaseSync } from "node:sqlite";
 import { describe, expect, it } from "vitest";
 import { defineActuator, z, type Actuator, type Providers } from "@actuate/sdk";
 import { RunManager, createHttpProvider, executePass, meteredNodeSqlite } from "@actuate/runtime";
-import { withPlatformGuards, type GuardOptions } from "../src/guards.js";
-import { PLANS } from "../src/plans.js";
+import { restrictMessagingKinds, withPlatformGuards, type GuardOptions } from "../src/guards.js";
+import { PLANS, type PlanRules } from "../src/plans.js";
 import { UsageTracker } from "../src/usage.js";
 
 /** A bare engine with guards, to try limits smaller than the platform's. */
@@ -110,6 +110,31 @@ describe("withPlatformGuards", () => {
 
 describe("withPlatformGuards with a plan", () => {
   it("refuses capabilities the plan lacks, with the platform's message, and leaves optional ones undefined", async () => {
+    const bills: number[] = [];
+    const payment = { createBill: async (r: { amount: number }) => (bills.push(r.amount), { id: "b", url: "https://pay.test/b" }), getBill: async () => null };
+    const act = defineActuator({
+      name: "bill",
+      description: "test",
+      input: z.object({}),
+      capabilities: ["payment"],
+      optionalCapabilities: ["llm"],
+      async run(ctx) {
+        const hasLlm = ctx.llm !== undefined;
+        await ctx.step.do("bill", () => ctx.payment.createBill({ amount: 5, referenceId: "r" }));
+        return hasLlm;
+      },
+    });
+    const llm = { complete: async () => ({ text: "", model: "x" }) };
+    const sandbox = engine(act, { plan: PLANS.sandbox }, { payment, llm } as never);
+    const run = await sandbox.start();
+    expect(sandbox.manager.getRun(run.runId)?.error?.message).toBe("The Sandbox plan cannot use payment. Upgrade to Maker for payment providers.");
+    expect(bills).toEqual([]);
+    const maker = engine(act, { plan: PLANS.maker }, { payment, llm } as never);
+    expect(maker.manager.getRun((await maker.start()).runId)?.output).toBe(true);
+    expect(bills).toEqual([5]);
+  });
+
+  it("lets the Sandbox send messages", async () => {
     const sent: string[] = [];
     const messaging = { send: async (to: string) => (sent.push(to), { id: "m", channel: "test" }) };
     const act = defineActuator({
@@ -117,21 +142,37 @@ describe("withPlatformGuards with a plan", () => {
       description: "test",
       input: z.object({}),
       capabilities: ["messaging"],
-      optionalCapabilities: ["llm"],
       async run(ctx) {
-        const hasLlm = ctx.llm !== undefined;
         await ctx.step.do("send", () => ctx.messaging.send("a", "b"));
-        return hasLlm;
+        return "sent";
       },
     });
-    const llm = { complete: async () => ({ text: "", model: "x" }) };
-    const sandbox = engine(act, { plan: PLANS.sandbox }, { messaging, llm });
-    const run = await sandbox.start();
-    expect(sandbox.manager.getRun(run.runId)?.error?.message).toBe("The Sandbox plan cannot use messaging. Upgrade to Maker to use providers.");
-    expect(sent).toEqual([]);
-    const maker = engine(act, { plan: PLANS.maker }, { messaging, llm });
-    expect(maker.manager.getRun((await maker.start()).runId)?.output).toBe(true);
+    const sandbox = engine(act, { plan: PLANS.sandbox }, { messaging });
+    expect(sandbox.manager.getRun((await sandbox.start()).runId)?.output).toBe("sent");
     expect(sent).toEqual(["a"]);
+  });
+});
+
+describe("restrictMessagingKinds", () => {
+  const sent: string[] = [];
+  const messaging = { send: async (to: string, _text: string, options?: { channel?: string }) => (sent.push(`${options?.channel ?? "default"}:${to}`), { id: "m", channel: options?.channel ?? "slack" }) };
+
+  it("refuses a kind the Sandbox doesn't allow with the platform's wording, by channel or as the default", async () => {
+    const m = restrictMessagingKinds(messaging, ["slack", "telegram", "resend"], PLANS.sandbox);
+    await expect(m.send("C1", "hi")).rejects.toThrow("The Sandbox plan sends messages through Telegram or a custom webhook only, not Slack. Upgrade to Maker to send through Slack.");
+    await expect(m.send("a@b.test", "hi", { channel: "email" })).rejects.toThrow(/not email \(Resend\)/);
+    await m.send("42", "hi", { channel: "telegram" });
+    // An unknown channel is left to the messaging client, which refuses it in its own words.
+    await m.send("x", "hi", { channel: "discord" });
+    expect(sent).toEqual(["telegram:42", "discord:x"]);
+  });
+
+  it("leaves every kind alone on a paid plan, and the console stand-in (no kinds) alone everywhere", () => {
+    expect(restrictMessagingKinds(messaging, ["slack"], PLANS.maker)).toBe(messaging);
+    expect(restrictMessagingKinds(messaging, [], PLANS.sandbox)).toBe(messaging);
+    // A hand-built PlanRules without the new optional fields still type-checks, and allows every kind.
+    const custom: PlanRules = { id: "sandbox", name: "Custom", capabilities: ["messaging"], maxActuators: 1, maxSleepMs: null, limits: { cronsPerActuator: 1, minCronIntervalMinutes: 60, passesPerRun: 10, deploysPerDay: 1, deploysPerMonth: 1 } };
+    expect(restrictMessagingKinds(messaging, ["slack"], custom)).toBe(messaging);
   });
 });
 

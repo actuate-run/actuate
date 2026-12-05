@@ -11,17 +11,17 @@ import { workerBuildOptions } from "../packages/cli/src/load.js";
 
 const actuator = fileURLToPath(new URL("./fixtures/guarded.ts", import.meta.url));
 
-async function start(plan: "sandbox" | "maker" | null, opts: { refuseCapabilities?: boolean } = {}) {
+async function start(plan: "sandbox" | "maker" | null, opts: { refuseCapabilities?: boolean; bindings?: Record<string, string> } = {}) {
   /** What the worker printed: the terminal of `actuate dev`. */
   const output = { text: "" };
-  const out = await build({ ...workerBuildOptions, stdin: { contents: devEntry(actuator, 8787, plan, opts), resolveDir: process.cwd(), loader: "ts" }, write: false });
+  const out = await build({ ...workerBuildOptions, stdin: { contents: devEntry(actuator, 8787, plan, { ...(opts.refuseCapabilities !== undefined ? { refuseCapabilities: opts.refuseCapabilities } : {}) }), resolveDir: process.cwd(), loader: "ts" }, write: false });
   const mf = new Miniflare({
     modules: true,
     script: out.outputFiles[0]!.text,
     compatibilityDate: "2025-09-01",
     compatibilityFlags: ["nodejs_compat"],
     durableObjects: { ACTUATOR: { className: "ActuatorObject", useSQLite: true } },
-    bindings: { ACTUATE_DEV: "1", ACTUATE_CONFIG: JSON.stringify({ apiKey: "sk_dev_secret_value" }) },
+    bindings: { ACTUATE_DEV: "1", ACTUATE_CONFIG: JSON.stringify({ apiKey: "sk_dev_secret_value" }), ...opts.bindings },
     handleRuntimeStdio: (stdout) => stdout.on("data", (chunk: Buffer) => void (output.text += chunk.toString())),
   });
   const call = async (path: string, body?: unknown) => {
@@ -61,8 +61,12 @@ describe("actuate dev with the platform's guards (Sandbox)", () => {
   });
 
   it("refuses capabilities the plan doesn't include, as the platform refuses the deploy", async () => {
-    const run = await dev.call("/run", { mode: "send" });
-    expect(run).toMatchObject({ status: "FAILED", error: { message: "The Sandbox plan cannot use messaging. Upgrade to Maker to use providers." } });
+    const run = await dev.call("/run", { mode: "bill" });
+    expect(run).toMatchObject({ status: "FAILED", error: { message: "The Sandbox plan cannot use payment. Upgrade to Maker for payment providers." } });
+  });
+
+  it("sends messages, which the Sandbox allows", async () => {
+    expect(await dev.call("/run", { mode: "send" })).toMatchObject({ status: "COMPLETED", output: "console" });
   });
 
   it("applies the plan's longest wait", async () => {
@@ -71,11 +75,25 @@ describe("actuate dev with the platform's guards (Sandbox)", () => {
   });
 });
 
+describe("actuate dev on the Sandbox with a messaging provider the plan doesn't allow", () => {
+  it("refuses sends through it with the platform's wording, before anything is sent", async () => {
+    const dev = await start("sandbox", { bindings: { ACTUATE_MESSAGING: "slack", SLACK_WEBHOOK_URL: "https://hooks.slack.com/services/T0/B0/X" } });
+    try {
+      expect(await dev.call("/run", { mode: "send" })).toMatchObject({
+        status: "FAILED",
+        error: { message: "The Sandbox plan sends messages through Telegram or a custom webhook only, not Slack. Upgrade to Maker to send through Slack." },
+      });
+    } finally {
+      await dev.mf.dispose();
+    }
+  }, 60_000);
+});
+
 describe("actuate dev on a Sandbox plan that was only defaulted", () => {
   it("keeps the guards but lets capabilities through (the startup warning says the deploy would be refused)", async () => {
     const dev = await start("sandbox", { refuseCapabilities: false });
     try {
-      expect(await dev.call("/run", { mode: "send" })).toMatchObject({ status: "COMPLETED", output: "console" });
+      expect(await dev.call("/run", { mode: "bill" })).toMatchObject({ status: "COMPLETED" });
       expect(await dev.call("/run", { mode: "pragma" })).toMatchObject({ status: "FAILED" });
     } finally {
       await dev.mf.dispose();
@@ -110,11 +128,27 @@ describe("actuate dev --no-guards", () => {
     const run = await dev.call("/run", { mode: "ask-owner" });
     expect(run).toMatchObject({ status: "WAITING" });
     for (let i = 0; i < 50 && !dev.output.text.includes("Ship it?"); i++) await new Promise((r) => setTimeout(r, 50));
-    expect(dev.output.text).toMatch(/📣 {2}\[owner notification: Approval needed: e2e_guarded\]\nShip it\? \(\[secret\]\)\n\nApprove: http:\/\/localhost\/approve\?token=\S+\nReject: http:\/\/localhost\/approve\?token=\S+\n/);
+    // The default showInput ("page"): one line points to the link, whose page shows the input.
+    expect(dev.output.text).toMatch(
+      /📣 {2}\[owner notification: Approval needed: e2e_guarded\]\nShip it\? \(\[secret\]\)\n\nApprove: http:\/\/localhost\/approve\?token=\S+\nReject: http:\/\/localhost\/approve\?token=\S+\n\nOpen the link to see the input the tool was called with\.\n/,
+    );
     expect(dev.output.text).not.toContain("sk_dev_secret_value");
+    // The link's page, from the runtime under actuate dev, shows the input too.
+    const approve = /Approve: (http:\/\/localhost\/approve\?token=\S+)\n/.exec(dev.output.text)![1]!;
+    const page = await (await dev.mf.dispatchFetch(approve)).text();
+    expect(page).toContain(`<pre class="input">{\n  &quot;mode&quot;: &quot;ask-owner&quot;\n}</pre>`);
     const read = await dev.call(`/runs/${run.runId}`);
     expect(read.logs.map((l: { level: string }) => l.level)).toEqual(["info"]); // sent: no warning
     expect(JSON.stringify(read)).not.toContain("token=");
+  });
+
+  it('prints the input after the links with showInput: "notify", invisible and bidi characters escaped', async () => {
+    const run = await dev.call("/run", { mode: "show-owner", note: "a\u202eb\u2028c\u200bd" });
+    expect(run).toMatchObject({ status: "WAITING" });
+    for (let i = 0; i < 50 && !dev.output.text.includes("Ship this?"); i++) await new Promise((r) => setTimeout(r, 50));
+    const printed = dev.output.text.slice(dev.output.text.indexOf("Ship this?"));
+    expect(printed).toMatch(/^Ship this\?\n\nApprove: \S+\nReject: \S+\n\nInput:\n\{\n {2}"mode": "show-owner",\n {2}"note": "a\\u202eb\\u2028c\\u200bd"\n\}\n/);
+    expect(printed).not.toMatch(/[\u202e\u2028\u200b]/u);
   });
 
   it("allows what the guards refuse, and still meters rows", async () => {
