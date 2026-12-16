@@ -1,6 +1,7 @@
 import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
+import { CLI } from "./invocation.js";
 
 export const DEFAULT_API_URL = "https://api.actuate.run";
 
@@ -27,7 +28,7 @@ export function readCredentials(): Credentials | null {
   try {
     creds = JSON.parse(readFileSync(p, "utf8")) as Credentials;
   } catch {
-    throw new Error(`${p} is not valid JSON. Run \`actuate login\` again.`);
+    throw new Error(`${p} is not valid JSON. Run \`${CLI} login\` again.`);
   }
   return { ...creds, apiUrl: process.env.ACTUATE_API_URL ?? creds.apiUrl };
 }
@@ -94,7 +95,7 @@ export async function api<T>(creds: Credentials, path: string, init: RequestInit
     const cause = (err as Error).name === "TimeoutError" ? "no answer in time" : ((err as { cause?: { code?: string } }).cause?.code ?? (err as Error).message);
     // `--local` calls carry no token: they go to `actuate dev`.
     if (!creds.token && /^http:\/\/(localhost|127\.0\.0\.1)/.test(base)) {
-      throw new Error(`Nothing is answering at ${base} (${cause}). Start \`actuate dev\` in another terminal first, or pass --port.`);
+      throw new Error(`Nothing is answering at ${base} (${cause}). Start \`${CLI} dev\` in another terminal first, or pass --port.`);
     }
     throw new Error(`Could not reach ${base} (${cause}). Check your connection, or ACTUATE_API_URL.`);
   }

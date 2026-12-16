@@ -7,6 +7,7 @@ import { CliError, describePlan, resolvePlan, type ResolvedPlan } from "./accoun
 import { ApiError, api, readCredentials, type Credentials } from "./api.js";
 import { checkSource, formatDiagnostic, type Diagnostic } from "./check.js";
 import { committedSecretIssue } from "./config-secrets.js";
+import { CLI } from "./invocation.js";
 import { bundleActuator, describeActuator, loadActuator, type ActuatorMetadata } from "./load.js";
 import { platformChecks, type AccountFacts, type PlatformIssue } from "./platform-checks.js";
 
@@ -66,7 +67,7 @@ async function prepare(
   const diagnostics = checkSource(file, readFileSync(abs, "utf8"));
   if (printDiagnostics) for (const d of diagnostics) log(formatDiagnostic(d));
   if (stopOnLintErrors && diagnostics.some((d) => d.severity === "error")) {
-    throw new CliError("Fix the replay-safety errors before deploying (`actuate check` lists them).", 1, { diagnostics });
+    throw new CliError(`Fix the replay-safety errors before deploying (\`${CLI} check\` lists them).`, 1, { diagnostics });
   }
 
   const [code, actuator] = await Promise.all([bundleActuator(abs), loadActuator(abs, join(cwd, ".actuate", "tmp"))]);
@@ -181,7 +182,7 @@ export async function deployChecks(
   if (committed) issues.push(committed);
   log(`Bundled ${request.metadata.name}: ${(bytes / 1024).toFixed(1)} KiB, sha256 ${request.codeHash.slice(0, 12)}`);
   log(
-    `Deploy checks for the ${describePlan(resolved)}.${!creds ? " The provider, actuator-count and deploy-budget checks need a login (`actuate login`)." : opts.offline ? " Offline: the provider, actuator-count and deploy-budget checks were skipped." : ""}`,
+    `Deploy checks for the ${describePlan(resolved)}.${!creds ? ` The provider, actuator-count and deploy-budget checks need a login (\`${CLI} login\`).` : opts.offline ? " Offline: the provider, actuator-count and deploy-budget checks were skipped." : ""}`,
   );
   for (const note of account.notes) log(`  skipped  ${note}`);
   for (const i of issues) log(`  ${formatIssue(i)}`);
@@ -207,14 +208,15 @@ export interface DeployOptions {
  * `actuate deploy`: lint, bundle, run the platform's deploy checks locally
  * (and, logged in, the account's: providers, actuator count, deploy budget),
  * skip the upload when the deployed version already runs this code, and
- * deploy. A refused deploy still counts against the deploy budget, which is
- * why everything that can be checked here is.
+ * deploy. An upload the platform refuses still counts against the deploy
+ * budget, which is why everything that can be checked here is, before
+ * anything is uploaded (a deploy stopped here uses none).
  */
 export async function deploy(file: string, cwd: string, opts: DeployOptions): Promise<number> {
   const out = opts.log ?? console.log;
   const log = opts.json ? () => {} : out;
   const creds = readCredentials();
-  if (!opts.dryRun && !creds) throw new CliError("Not logged in. Run `actuate login` (or set ACTUATE_API_TOKEN) first, or use --dry-run.");
+  if (!opts.dryRun && !creds) throw new CliError(`Not logged in. Run \`${CLI} login\` (or set ACTUATE_API_TOKEN) first, or use --dry-run.`);
   const checked = await deployChecks(file, cwd, { withConfig: opts.config, ...(opts.plan ? { plan: opts.plan } : {}), log, creds });
   const { prepared, resolved, issues, account } = checked;
   const { request } = prepared;
@@ -243,7 +245,7 @@ export async function deploy(file: string, cwd: string, opts: DeployOptions): Pr
   }
   if (errors.length && !opts.force) {
     throw new CliError(
-      `The platform would refuse this deploy (${errors.length} error${errors.length === 1 ? "" : "s"}), and a refused deploy still counts against your deploy budget. Fix ${errors.length === 1 ? "it" : "them"}, or pass --force to deploy anyway.`,
+      `The platform would refuse this deploy (${errors.length} error${errors.length === 1 ? "" : "s"}). Nothing was uploaded, so no deploy was used; an upload the platform refuses would count against your deploy budget. Fix ${errors.length === 1 ? "it" : "them"}, or pass --force to deploy anyway.`,
       1,
       summary,
     );

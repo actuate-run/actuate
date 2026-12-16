@@ -1,24 +1,29 @@
 #!/usr/bin/env node
 import { relative } from "node:path";
-import { parseArgs } from "node:util";
-import { scaffold } from "./index.js";
-
-const { values, positionals } = parseArgs({
-  allowPositionals: true,
-  options: { template: { type: "string", short: "t" }, ref: { type: "string" }, help: { type: "boolean", short: "h" } },
-});
-
-if (values.help) {
-  console.log("Usage: npm create actuate [dir] -- [--template <name>] [--ref <git-ref>]\n\nTemplates: https://github.com/actuate-run/templates");
-  process.exit(0);
-}
+import { MIN_NODE, parseCreateArgs, scaffold, templateNames } from "./index.js";
 
 try {
+  const args = parseCreateArgs(process.argv.slice(2), process.env);
+  if (args.help) {
+    console.log(`Usage: npm create actuate [dir] -- [--template <name>] [--ref <git-ref>]
+
+The -- matters: without it npm keeps --template for itself.
+
+Templates: ${(await templateNames(args.ref)).join(", ")}
+What each one does: https://github.com/actuate-run/templates`);
+    process.exit(0);
+  }
+  for (const note of args.notes) console.warn(`! ${note}`);
   const dir = await scaffold({
-    dir: positionals[0] ?? "my-actuator",
-    ...(values.template ? { template: values.template } : {}),
-    ...(values.ref ? { ref: values.ref } : {}),
+    dir: args.dir ?? "my-actuator",
+    ...(args.template ? { template: args.template } : {}),
+    ...(args.ref ? { ref: args.ref } : {}),
   });
+  const [major = 0, minor = 0] = process.versions.node.split(".").map(Number);
+  const [needMajor = 0, needMinor = 0] = MIN_NODE.split(".").map(Number);
+  if (major < needMajor || (major === needMajor && minor < needMinor)) {
+    console.warn(`\n! This is Node.js ${process.versions.node}. The project needs Node.js ${MIN_NODE} or later to run and test: upgrade before the steps below.`);
+  }
   const cd = relative(process.cwd(), dir);
   console.log(`
 Next:

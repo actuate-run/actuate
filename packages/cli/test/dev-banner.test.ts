@@ -8,7 +8,7 @@ import { createServer } from "node:net";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterEach, describe, expect, it } from "vitest";
-import { secretProject } from "./helpers.js";
+import { paidProject, secretProject } from "./helpers.js";
 
 const bin = fileURLToPath(new URL("../dist/bin.js", import.meta.url));
 
@@ -21,9 +21,9 @@ const freePort = () =>
   });
 
 /** Start `actuate dev` in `cwd`, wait until wrangler is ready (or gives up), call `ready`, stop it, and return what it printed. */
-async function devOutput(cwd: string, ready: (port: number) => Promise<void>): Promise<string> {
+async function devOutput(cwd: string, ready: (port: number) => Promise<void>, flags: string[] = ["--plan", "maker", "--offline"]): Promise<string> {
   const port = await freePort();
-  const child = spawn(process.execPath, [bin, "dev", "--port", String(port), "--plan", "maker", "--offline"], {
+  const child = spawn(process.execPath, [bin, "dev", "--port", String(port), ...flags], {
     cwd,
     detached: true,
     env: { ...process.env, ACTUATE_API_TOKEN: "", WRANGLER_SEND_METRICS: "false", NO_COLOR: "1" },
@@ -80,5 +80,39 @@ describe("actuate dev's startup banner", () => {
     // The file sets a secret and git would commit it: said once, at startup, as check and deploy say it.
     expect(out.match(/actuate\.config\.json sets the secret field apiKey, and git does not ignore the file/g)).toHaveLength(1);
     expect(out).toContain("(config-secret)");
+    // The project's own .dev.vars is named, by actuate dev; Wrangler's note about the copy under .actuate/ is not shown.
+    expect(out).toContain("Variables:       from .dev.vars, passed to the worker as secrets");
+    expect(out).not.toContain("Using secrets defined in");
+  }, 90_000);
+
+  it("warns in the banner when a defaulted Sandbox runs a payment actuator, and keeps Wrangler's own noise out", async () => {
+    const dir = paidProject();
+    dirs.push(dir);
+    let run: { status?: string } = {};
+    // No --plan and no login: the Sandbox is only the default, so the run still works here.
+    const out = await devOutput(
+      dir,
+      async (port) => {
+        const res = await fetch(`http://localhost:${port}/run`, { method: "POST", body: JSON.stringify({ name: "Ana" }), headers: { "content-type": "application/json" } });
+        run = (await res.json()) as typeof run;
+      },
+      ["--offline"],
+    );
+    expect(out).toContain("Ready on");
+    expect(run.status).toBe("COMPLETED");
+    const banner = out.slice(out.indexOf("fixture_biller running at"), out.indexOf("Ready on"));
+    expect(banner).toContain("Platform guards: on, for the Sandbox plan (the default: not logged in).");
+    expect(banner).toContain("⚠  The Sandbox plan cannot use payment. Upgrade to Maker for payment providers.");
+    expect(banner).toContain("the platform will refuse to deploy this actuator on it");
+    // Said once: not also as a "deploy check" line above the banner.
+    expect(out.match(/The Sandbox plan cannot use payment/g)).toHaveLength(1);
+    expect(out.match(/✓ actuator built/g)).toHaveLength(1);
+    // No .dev.vars in this project, so nothing mentions one being read; no Wrangler banner or notes for AI agents.
+    expect(out).not.toContain("Using secrets defined in");
+    expect(out).not.toContain("Variables:");
+    expect(out).not.toMatch(/⛅️ wrangler/);
+    expect(out).not.toContain("Local Explorer API");
+    expect(out).not.toContain("Request.cf");
+    expect(out).toContain("npx actuate run '{...}' --local");
   }, 90_000);
 });
