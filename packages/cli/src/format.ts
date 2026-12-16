@@ -1,4 +1,5 @@
 /** Human-readable output for run records, shared by `run`, `logs`, `event`, `approve`, `reject`, `answer` and `cancel`. */
+import { CLI } from "./invocation.js";
 
 export interface RunJson {
   runId: string;
@@ -44,6 +45,14 @@ export function costLine(run: RunJson): string {
   return parts.join(" · ");
 }
 
+/**
+ * The payload to suggest for an event. A payment provider's webhook arrives as `payment.<referenceId>` with a
+ * PaymentEvent, and actuators confirm only on `status: "paid"`: an empty payload would take the unpaid path.
+ */
+export function eventPayloadHint(event: string): string {
+  return event.startsWith("payment.") ? '{"status":"paid"}' : "{}";
+}
+
 /** The commands that move a waiting run on. `flags` is appended to each (e.g. " --local"). */
 export function nextSteps(run: RunJson, flags: string): string[] {
   if (run.status !== "WAITING" && run.status !== "RUNNING") return [];
@@ -51,11 +60,11 @@ export function nextSteps(run: RunJson, flags: string): string[] {
   for (const s of run.steps ?? []) {
     const step = /^[\w.-]+$/.test(s.name) ? s.name : `'${s.name.replace(/'/g, "'\\''")}'`;
     if (s.status === "WAITING_APPROVAL") {
-      out.push(`actuate approve ${run.runId} --step ${step}${flags}    (or: actuate reject ...)`);
+      out.push(`${CLI} approve ${run.runId} --step ${step}${flags}    (or: ${CLI} reject ...)`);
     } else if (s.status === "WAITING_INPUT") {
-      out.push(`actuate answer ${run.runId} "<your answer>" --step ${step}${flags}`);
+      out.push(`${CLI} answer ${run.runId} "<your answer>" --step ${step}${flags}`);
     } else if (s.status === "WAITING_EVENT" && s.event) {
-      out.push(`actuate event ${s.event} '{}'${flags}`);
+      out.push(`${CLI} event ${s.event} '${eventPayloadHint(s.event)}'${flags}`);
     } else if ((s.status === "SLEEPING" || s.status === "RETRYING") && s.wakeAt) {
       out.push(`${s.status === "SLEEPING" ? "sleeps" : "retries"} until ${iso(s.wakeAt)} (step "${s.name}")`);
     }

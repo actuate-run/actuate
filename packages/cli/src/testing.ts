@@ -122,7 +122,7 @@ export interface DecideOptions {
 function sqlite(): typeof import("node:sqlite") {
   const mod = process.getBuiltinModule?.("node:sqlite") as typeof import("node:sqlite") | undefined;
   if (!mod) {
-    throw new Error(`testActuator needs node:sqlite, which Node.js ${process.versions.node} doesn't enable by default. Use Node.js 22.13 or later, or run the tests with \`actuate test\` (it adds --experimental-sqlite).`);
+    throw new Error(`testActuator needs node:sqlite, which Node.js ${process.versions.node} doesn't enable by default. Use Node.js 22.13 or later, or run the tests with \`npx actuate test\` (it adds --experimental-sqlite).`);
   }
   return mod;
 }

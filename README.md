@@ -25,8 +25,13 @@
 **Actuate turns one TypeScript file into a tool your AI agent can call: over MCP on the hosted platform, or over HTTP wherever it runs.** The tool checks its input against a schema, runs each step exactly once, sleeps for days at no cost, waits for payments, replies or a person's approval, and keeps its own SQLite database. Your messaging, payment and LLM keys stay out of the prompt.
 
 ```bash
-npm create actuate
+npm create actuate my-bot
+cd my-bot
+npm install
+npx actuate dev
 ```
+
+Needs Node.js 22.13 or later. Run `npx actuate` inside the project folder, after `npm install`: the CLI is a dependency of the project, not a global command.
 
 ## Example
 
@@ -59,7 +64,7 @@ export default defineActuator({
 });
 ```
 
-Run it locally with `npx actuate dev`, deploy it with `npx actuate deploy`, then give it to your agent:
+In the project folder, run it locally with `npx actuate dev` and deploy it with `npx actuate deploy`, then give it to your agent:
 
 ```bash
 claude mcp add --transport http refund_order https://run.actuate.run/a/<actuator-id>/mcp \

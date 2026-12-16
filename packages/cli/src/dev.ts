@@ -1,4 +1,5 @@
 import { spawn } from "node:child_process";
+import { createInterface } from "node:readline";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { context } from "esbuild";
@@ -7,8 +8,9 @@ import { checkSource, formatDiagnostic } from "./check.js";
 import { describeJsonError } from "@actuate/runtime";
 import { committedSecretIssue } from "./config-secrets.js";
 import { readConfigFile, formatIssue } from "./deploy.js";
+import { CLI, CLI_WITHOUT_PROJECT } from "./invocation.js";
 import { bundleActuator, cliResolve, describeActuator, loadActuator, ownModule, packageDir, workerBuildOptions } from "./load.js";
-import type { PlanId } from "./plans.js";
+import { capabilityRefusal, type PlanId } from "./plans.js";
 import { platformChecks } from "./platform-checks.js";
 
 export interface DevOptions {
@@ -19,6 +21,8 @@ export interface DevOptions {
   plan: ResolvedPlan;
   /** Apply the platform's guards (default true). */
   guards?: boolean;
+  /** Show Wrangler's own output as it is: its banner, notes and interactive keys (default false). */
+  verbose?: boolean;
 }
 
 
@@ -165,9 +169,94 @@ export const ActuatorObject = runtime.ActuatorObject;
 `;
 }
 
+/**
+ * The banner's warning when the actuator needs capabilities the plan lacks, or null. For a plan someone chose, calls
+ * on them fail locally as on the platform. A plan that is only the default (not logged in, no --plan) still runs them,
+ * so a fresh payment template works, which is exactly when it needs saying that a deploy on that plan is refused.
+ */
+export function capabilityWarning(plan: ResolvedPlan, missing: readonly string[], guardsOn: boolean): string | null {
+  if (!missing.length) return null;
+  const what = missing.map((c) => `ctx.${c}`).join(" and ");
+  if (plan.source === "default") {
+    return [
+      `⚠  ${capabilityRefusal(plan.plan, missing)}`,
+      `   ${what} still ${missing.length === 1 ? "works" : "work"} here, because the ${plan.plan.name} plan is only the default (${plan.loggedIn ? "no plan was given" : "not logged in"}), but the platform will refuse to deploy this actuator on it.`,
+      `   Develop for your plan: ${CLI} dev --plan maker, or ${CLI} login.`,
+    ].join("\n");
+  }
+  return [
+    `⚠  The ${describePlan(plan)} has no ${missing.join(" or ")}: the platform will refuse to deploy this actuator.`,
+    `   ${guardsOn ? `With the guards on, calls on ${what} fail here too, with the platform's message.` : `With --no-guards, ${what} still works here, but not once deployed on this plan.`}`,
+    "   Develop for another plan with --plan maker.",
+  ].join("\n");
+}
+
+const ANSI = /\u001b\[[0-9;]*[A-Za-z]/g;
+
+/**
+ * Decides, line by line, what of Wrangler's output `actuate dev` shows. Dropped: the note that it read secrets from
+ * .dev.vars (that is .actuate/.dev.vars, a file actuate dev wrote, whether or not the project has one), the block it
+ * prints for AI agents about its Local Explorer API, and the warning and stack trace when it can't look up
+ * `Request.cf` offline (actuators don't read it). Blank lines left in a row collapse to one. Everything else,
+ * the worker's own console output included, passes through. One filter per stream: it remembers the block it is in.
+ */
+export function wranglerOutputFilter(): (line: string) => boolean {
+  let block: "agent" | "trace" | null = null;
+  // In a trace: whether the error's own line ("TypeError: fetch failed") has passed. Wrangler prints it unindented.
+  let traceHead = false;
+  let lastBlank = false;
+  return (raw) => {
+    const line = raw.replace(ANSI, "");
+    const text = line.trim();
+    const indented = /^\s/.test(line);
+    if (block === "agent" && (indented || /^(The Local Explorer API is available|Useful routes:|If the routes above)/.test(text))) return false;
+    if (block === "trace") {
+      if (indented && /^\w*Error\b/.test(text)) traceHead = true;
+      if (!text || indented) return false;
+      if (!traceHead && /^\w*Error\b/.test(text)) {
+        traceHead = true;
+        return false;
+      }
+    }
+    block = null;
+    if (/^Wrangler detected this dev session is running in an AI agent/.test(text)) {
+      block = "agent";
+      return false;
+    }
+    if (text.includes("Unable to fetch the `Request.cf` object")) {
+      block = "trace";
+      traceHead = false;
+      return false;
+    }
+    if (/^Using secrets defined in \.dev\.vars$/.test(text)) return false;
+    if (!text) {
+      if (lastBlank) return false;
+      lastBlank = true;
+      return true;
+    }
+    lastBlank = false;
+    return true;
+  };
+}
+
+/**
+ * Environment for the Wrangler that `actuate dev` starts: no usage metrics, no banner (nor the notices it carries about
+ * Cloudflare's other tools), and no network lookup of `Request.cf`, which otherwise prints stack traces offline. A
+ * value the developer set themselves wins. Colour is kept when our own output is a terminal, since Wrangler's is piped.
+ */
+export function wranglerEnv(env: NodeJS.ProcessEnv, tty: boolean): NodeJS.ProcessEnv {
+  return {
+    ...(tty && env.NO_COLOR === undefined && env.FORCE_COLOR === undefined ? { FORCE_COLOR: "1" } : {}),
+    WRANGLER_HIDE_BANNER: "true",
+    CLOUDFLARE_CF_FETCH_ENABLED: "false",
+    ...env,
+    WRANGLER_SEND_METRICS: "false",
+  };
+}
+
 export async function dev(options: DevOptions): Promise<void> {
   const file = resolve(options.cwd, options.file);
-  if (!existsSync(file)) throw new CliError(`${options.file} not found. Run \`actuate init\` to create a project, or pass the actuator file.`);
+  if (!existsSync(file)) throw new CliError(`${options.file} not found. Run \`${CLI_WITHOUT_PROJECT} init\` to create a project, or pass the actuator file.`);
   const outDir = join(options.cwd, ".actuate");
   mkdirSync(outDir, { recursive: true });
 
@@ -187,22 +276,16 @@ export async function dev(options: DevOptions): Promise<void> {
   const committed = committedFile && "value" in committedFile ? committedSecretIssue(options.cwd, meta.configSchema, committedFile.value) : null;
   if (committed) issues.push(committed);
   const missing = meta.capabilities.filter((c) => !options.plan.plan.capabilities.includes(c as never));
-  for (const i of issues) if (!(missing.length && i.rule === "plan-capability" && i.severity !== "warning")) console.log(`deploy check  ${formatIssue(i)}`);
+  // Required capabilities the plan lacks are said once, in the banner below (capabilityWarning), not here as well.
+  const refusal = missing.length ? capabilityRefusal(options.plan.plan, missing) : null;
+  for (const i of issues) if (!(refusal && i.rule === "plan-capability" && i.message.startsWith(refusal))) console.log(`deploy check  ${formatIssue(i)}`);
   // Capabilities the plan lacks are refused only for a plan someone chose: a guessed Sandbox mustn't break a fresh template.
   const refuseCapabilities = guardsOn && !defaulted;
-  if (missing.length && !defaulted) {
-    const what = missing.map((c) => `ctx.${c}`).join(" and ");
-    console.warn(`
-⚠  The ${describePlan(options.plan)} has no ${missing.join(" or ")}: the platform will refuse to deploy this actuator.
-   ${refuseCapabilities ? `With the guards on, calls on ${what} fail here too, with the platform's message.` : `With --no-guards, ${what} still works here, but not once deployed on this plan.`}
-   Develop for another plan with --plan maker.
-`);
-  }
+  const planWarning = capabilityWarning(options.plan, missing, refuseCapabilities);
   const vars: Record<string, string> = {};
-  for (const envFile of [".env", ".dev.vars"]) {
-    const p = join(options.cwd, envFile);
-    if (existsSync(p)) Object.assign(vars, parseEnvFile(readFileSync(p, "utf8")));
-  }
+  // The project's own files, named in the banner only when they exist.
+  const envFiles = [".env", ".dev.vars"].filter((f) => existsSync(join(options.cwd, f)));
+  for (const envFile of envFiles) Object.assign(vars, parseEnvFile(readFileSync(join(options.cwd, envFile), "utf8")));
   if (configured.text !== undefined) vars.ACTUATE_CONFIG = configured.text;
   delete vars.ACTUATE_DEV;
 
@@ -212,6 +295,7 @@ export async function dev(options: DevOptions): Promise<void> {
   // Local only: admin routes and webhooks work without secrets.
   writeFileSync(join(outDir, "wrangler.json"), JSON.stringify(wranglerConfig(meta, { ACTUATE_DEV: "1" }), null, 2));
 
+  let quietBuilds = 0;
   const ctx = await context({
     ...workerBuildOptions,
     entryPoints: [join(outDir, "entry.ts")],
@@ -222,6 +306,8 @@ export async function dev(options: DevOptions): Promise<void> {
         setup(b) {
           b.onEnd((r) => {
             if (r.errors.length) console.error(`✗ build failed: ${r.errors.map((e) => e.text).join("; ")}`);
+            // Watch mode starts with a build of its own, of what was built a moment ago: not worth a second line.
+            else if (quietBuilds > 0) quietBuilds--;
             else console.log("✓ actuator built");
           });
         },
@@ -229,6 +315,7 @@ export async function dev(options: DevOptions): Promise<void> {
     ],
   });
   await ctx.rebuild();
+  quietBuilds = 1;
   await ctx.watch();
 
   const local = options.port === 8787 ? "--local" : `--local --port ${options.port}`;
@@ -236,20 +323,30 @@ export async function dev(options: DevOptions): Promise<void> {
   console.log(`
   ${meta.name} running at http://localhost:${options.port}
 
-  Start a run:     npx actuate run '{...}' ${local}
-  Runs and rows:   npx actuate logs [runId] ${local}
-  Post an event:   npx actuate event <key> '{}' ${local}
+  Start a run:     ${CLI} run '{...}' ${local}
+  Runs and rows:   ${CLI} logs [runId] ${local}
+  Post an event:   ${CLI} event <key> '{}' ${local}
   Tables:          curl localhost:${options.port}/tables
   Platform guards: ${guards}
-${configBannerLine(configured.sources) ? `  Config:          ${configBannerLine(configured.sources)}\n` : ""}  ${meta.capabilities.filter((c) => c !== "http").length ? "Providers not set in .dev.vars print to this console (see `actuate providers`)." : ""}
+${planWarning ? `${planWarning.replace(/^/gm, "  ")}\n` : ""}${configBannerLine(configured.sources) ? `  Config:          ${configBannerLine(configured.sources)}\n` : ""}${envFiles.length ? `  Variables:       from ${envFiles.join(" and ")}, passed to the worker as secrets\n` : ""}  ${meta.capabilities.filter((c) => c !== "http").length ? `Providers not set in .dev.vars print to this console (see \`${CLI} providers\`).` : ""}
 `);
 
   const wrangler = join(packageDir("wrangler"), "bin", "wrangler.js");
   const child = spawn(
     process.execPath,
     [wrangler, "dev", "--config", join(outDir, "wrangler.json"), "--port", String(options.port), "--persist-to", join(outDir, "state"), "--test-scheduled"],
-    { stdio: "inherit", cwd: outDir, env: { ...process.env, WRANGLER_SEND_METRICS: "false" } },
+    options.verbose
+      ? { stdio: "inherit", cwd: outDir, env: { ...process.env, WRANGLER_SEND_METRICS: "false" } }
+      : { stdio: ["inherit", "pipe", "pipe"], cwd: outDir, env: wranglerEnv(process.env, Boolean(process.stdout.isTTY)) },
   );
+  // Wrangler's output, minus the lines about its own tooling (wranglerOutputFilter). --verbose shows it all.
+  for (const [from, to] of [[child.stdout, process.stdout], [child.stderr, process.stderr]] as const) {
+    if (!from) continue;
+    const keep = wranglerOutputFilter();
+    createInterface({ input: from, crlfDelay: Infinity }).on("line", (line) => {
+      if (keep(line)) to.write(`${line}\n`);
+    });
+  }
   const stop = () => {
     child.kill("SIGINT");
     void ctx.dispose();

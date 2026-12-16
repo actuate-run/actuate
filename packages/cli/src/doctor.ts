@@ -6,6 +6,7 @@ import { credentialsPath, readCredentials } from "./api.js";
 import { checkSource } from "./check.js";
 import { readConfigFile } from "./deploy.js";
 import { parseEnvFile } from "./dev.js";
+import { CLI, CLI_WITHOUT_PROJECT } from "./invocation.js";
 import { cliResolve, describeActuator, findPackage, loadActuator } from "./load.js";
 import { platformChecks } from "./platform-checks.js";
 import { findTestFiles } from "./test-runner.js";
@@ -52,11 +53,11 @@ export async function doctor(cwd: string, file = "actuator.ts", opts: { offline?
   const abs = join(cwd, file);
   const hasPackage = existsSync(join(cwd, "package.json"));
   if (!existsSync(abs)) {
-    add("project", "fail", `No ${file} in ${cwd}.`, "Run this in your project folder, or create a project with `npx @actuate/cli init my-actuator`.");
+    add("project", "fail", `No ${file} in ${cwd}.`, `Run this in your project folder, or create a project with \`${CLI_WITHOUT_PROJECT} init my-actuator\`.`);
   } else {
     add("project", "ok", file);
   }
-  if (!hasPackage) add("package", "warn", "No package.json here.", "Create the project with `actuate init` so it has one.");
+  if (!hasPackage) add("package", "warn", "No package.json here.", `Create the project with \`${CLI_WITHOUT_PROJECT} init\` so it has one.`);
   else {
     const sdkDir = findPackage(cwd, "@actuate/sdk");
     if (sdkDir) {
@@ -74,8 +75,8 @@ export async function doctor(cwd: string, file = "actuator.ts", opts: { offline?
   if (existsSync(abs)) {
     const diagnostics = checkSource(file, readFileSync(abs, "utf8"));
     const errors = diagnostics.filter((d) => d.severity === "error").length;
-    if (errors) add("replay-safety", "fail", `${errors} replay-safety error(s).`, "Run `actuate check` to see them.");
-    else if (diagnostics.length) add("replay-safety", "warn", `${diagnostics.length} replay-safety warning(s).`, "Run `actuate check` to see them.");
+    if (errors) add("replay-safety", "fail", `${errors} replay-safety error(s).`, `Run \`${CLI} check\` to see them.`);
+    else if (diagnostics.length) add("replay-safety", "warn", `${diagnostics.length} replay-safety warning(s).`, `Run \`${CLI} check\` to see them.`);
     else add("replay-safety", "ok", "No replay-safety problems");
     try {
       loaded = await loadActuator(abs, join(cwd, ".actuate", "tmp"));
@@ -90,11 +91,11 @@ export async function doctor(cwd: string, file = "actuator.ts", opts: { offline?
     try {
       return readCredentials();
     } catch (err) {
-      add("login", "fail", (err as Error).message, "actuate login");
+      add("login", "fail", (err as Error).message, `${CLI} login`);
       return undefined;
     }
   })();
-  if (creds === null) add("login", "info", "Not logged in: fine for dev and test; deploy needs it.", "actuate login");
+  if (creds === null) add("login", "info", "Not logged in: fine for dev and test; deploy needs it.", `${CLI} login`);
   const resolved = await resolvePlan(opts.plan, { online: !opts.offline, alwaysAskAccount: true, creds: creds ?? null });
   if (creds) {
     if (resolved.me) {
@@ -105,7 +106,7 @@ export async function doctor(cwd: string, file = "actuator.ts", opts: { offline?
         `Logged in${resolved.me.email ? ` as ${resolved.me.email}` : ""}, ${resolved.plan.name} plan${deploys !== undefined ? `, ${deploys.toLocaleString("en")} of ${resolved.plan.limits.deploysPerMonth.toLocaleString("en")} deploys used this month` : ""}`,
       );
     } else if (opts.offline) add("login", "info", `Token saved (${process.env.ACTUATE_API_TOKEN ? "ACTUATE_API_TOKEN" : credentialsPath()}); not checked (--offline).`);
-    else if (/^401\b|Unauthorized/i.test(resolved.meError ?? "")) add("login", "fail", "The saved token was rejected.", "Create a full token in the dashboard and run `actuate login` again.");
+    else if (/^401\b|Unauthorized/i.test(resolved.meError ?? "")) add("login", "fail", "The saved token was rejected.", `Create a full token in the dashboard and run \`${CLI} login\` again.`);
     else add("login", "warn", `Could not check the token: ${resolved.meError}`);
   }
 
@@ -114,8 +115,8 @@ export async function doctor(cwd: string, file = "actuator.ts", opts: { offline?
     const config = readConfigFile(cwd);
     const issues = platformChecks({ metadata: describeActuator(loaded), actuator: loaded, plan: resolved.plan, planDefaulted: resolved.source === "default", ...(config ? { config } : {}) });
     const errors = issues.filter((i) => i.severity === "error");
-    if (errors.length) add("deploy-checks", "fail", `${errors.length} deploy check(s) fail: ${errors.map((e) => e.rule).join(", ")}. Checked for the ${describePlan(resolved)}.`, "Run `actuate check --platform` to see them.");
-    else if (issues.length) add("deploy-checks", "warn", `Deploy checks pass with ${issues.length} warning(s), for the ${describePlan(resolved)}.`, "Run `actuate check --platform` to see them.");
+    if (errors.length) add("deploy-checks", "fail", `${errors.length} deploy check(s) fail: ${errors.map((e) => e.rule).join(", ")}. Checked for the ${describePlan(resolved)}.`, `Run \`${CLI} check --platform\` to see them.`);
+    else if (issues.length) add("deploy-checks", "warn", `Deploy checks pass with ${issues.length} warning(s), for the ${describePlan(resolved)}.`, `Run \`${CLI} check --platform\` to see them.`);
     else add("deploy-checks", "ok", `Passes the platform's deploy checks, for the ${describePlan(resolved)}`);
   }
 
@@ -128,7 +129,7 @@ export async function doctor(cwd: string, file = "actuator.ts", opts: { offline?
     try {
       configured = configuredFromEnv(vars);
     } catch (err) {
-      add("providers", "fail", `.dev.vars: ${err instanceof Error ? err.message.split("\n")[0] : String(err)}`, "Run `actuate providers` for the variables each provider reads.");
+      add("providers", "fail", `.dev.vars: ${err instanceof Error ? err.message.split("\n")[0] : String(err)}`, `Run \`${CLI} providers\` for the variables each provider reads.`);
     }
     for (const cap of declared) {
       const kinds = configured.filter((p) => p.capability === cap).map((p) => p.definition.kind);
@@ -138,7 +139,7 @@ export async function doctor(cwd: string, file = "actuator.ts", opts: { offline?
       }
       const chosen = vars[`ACTUATE_${cap.toUpperCase()}`];
       if (chosen) continue; // configuredFromEnv already reported the problem
-      if (cap === "llm") add(`provider:${cap}`, "warn", "llm: no provider in .dev.vars, so ctx.llm calls fail under actuate dev.", "Set ACTUATE_LLM and its key in .dev.vars (see `actuate providers`).");
+      if (cap === "llm") add(`provider:${cap}`, "warn", "llm: no provider in .dev.vars, so ctx.llm calls fail under actuate dev.", `Set ACTUATE_LLM and its key in .dev.vars (see \`${CLI} providers\`).`);
       else add(`provider:${cap}`, "info", `${cap}: none in .dev.vars; actuate dev uses a local stand-in (${cap === "messaging" ? "messages print to the console" : "a fake payment provider"}).`);
     }
     for (const p of configured) {
@@ -155,8 +156,8 @@ export async function doctor(cwd: string, file = "actuator.ts", opts: { offline?
   // Tests
   try {
     const tests = findTestFiles(cwd);
-    if (tests.length) add("tests", "ok", `${tests.length} test file(s): run \`actuate test\``);
-    else add("tests", "warn", "No tests.", "Add actuator.test.ts (`actuate test` prints an example).");
+    if (tests.length) add("tests", "ok", `${tests.length} test file(s): run \`${CLI} test\``);
+    else add("tests", "warn", "No tests.", `Add actuator.test.ts (\`${CLI} test\` prints an example).`);
   } catch {
     /* unreadable folder: not worth a line */
   }

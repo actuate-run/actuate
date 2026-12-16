@@ -1,4 +1,5 @@
 import { fetchMe, readCredentials, rememberAccount, type Credentials, type Me } from "./api.js";
+import { CLI } from "./invocation.js";
 import { PLANS, PLAN_IDS, isPlanId, planFromAccount, type PlanRules } from "./plans.js";
 
 /** An error the CLI reports without a stack trace. `exitCode` 2 means the command was used wrongly. */
@@ -88,5 +89,5 @@ export function describePlan(p: ResolvedPlan): string {
 
 /** A hint when the plan is only the default, else "". */
 export function planHint(p: ResolvedPlan): string {
-  return p.source === "default" ? "Pass --plan maker or agency, or run `actuate login`, to use your plan." : "";
+  return p.source === "default" ? `Pass --plan maker or agency, or run \`${CLI} login\`, to use your plan.` : "";
 }
