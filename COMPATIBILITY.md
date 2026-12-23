@@ -74,4 +74,4 @@ From 1.0.0, something stable is removed only in a major version, and only after 
 
 ## Supported versions
 
-Fixes go into the latest release. An actuator deployed to the hosted platform keeps the SDK it was built with until you deploy it again, and the platform runs actuators built with its current major version of the SDK or the one before. Node.js 22 or later is required for the CLI; actuators themselves run on `workerd`.
+Fixes go into the latest release. An actuator deployed to the hosted platform keeps the SDK it was built with until you deploy it again, and the platform runs actuators built with its current major version of the SDK or the one before. Node.js 22.19 or later is required for the CLI, because `wrangler`, which `actuate dev` runs on, needs it; actuators themselves run on `workerd`.

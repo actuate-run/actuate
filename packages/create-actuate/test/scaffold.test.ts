@@ -84,9 +84,9 @@ describe("scaffold", () => {
   it("asks for the Node.js that the project's tests need, in the project and in create-actuate itself", async () => {
     const dir = join(mkdtempSync(join(tmpdir(), "ca-")), "n");
     await scaffold({ dir, log: quiet });
-    expect(MIN_NODE).toBe("22.13");
-    expect(JSON.parse(readFileSync(join(dir, "package.json"), "utf8")).engines).toEqual({ node: ">=22.13" });
-    expect(JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8")).engines).toEqual({ node: ">=22.13" });
+    expect(MIN_NODE).toBe("22.19");
+    expect(JSON.parse(readFileSync(join(dir, "package.json"), "utf8")).engines).toEqual({ node: ">=22.19" });
+    expect(JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8")).engines).toEqual({ node: ">=22.19" });
   });
 
   it("states the deploy budget in AGENTS.md as the Limits page does, with the link", async () => {

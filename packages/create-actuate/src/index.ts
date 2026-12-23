@@ -5,8 +5,8 @@ import { parseArgs } from "node:util";
 
 export const TEMPLATES_REPO = "actuate-run/templates";
 
-/** The oldest Node.js a scaffolded project runs on: `testActuator` needs node:sqlite, on by default from 22.13. */
-export const MIN_NODE = "22.13";
+/** The oldest Node.js a scaffolded project runs on: wrangler, which `actuate dev` runs on, needs it since 4.173. */
+export const MIN_NODE = "22.19";
 
 /**
  * The templates in the repository when this version was released. Only what an error falls back to when GitHub can't

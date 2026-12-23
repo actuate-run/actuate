@@ -10,7 +10,7 @@ The `actuate` command, and `@actuate/cli/testing` for your tests. Projects made 
 | `actuate test` | Run the project's tests: Vitest if they import it, `node:test` otherwise (TypeScript, no setup) |
 | `actuate check [--platform]` | Lint for replay safety; `--platform` also runs the platform's deploy checks |
 | `actuate deploy [--dry-run]` | Check, bundle and deploy to [actuate.run](https://actuate.run) |
-| `actuate run '<json>'` / `actuate logs [runId]` | Start a run; list runs or show one, with passes and rows |
+| `actuate run '<json>'` / `actuate logs [runId]` | Start a run; list runs or show one, with passes (and, with `--local`, rows) |
 | `actuate event` / `approve` / `reject` / `answer` / `cancel` | Move a waiting run on |
 | `actuate login` | Save an API token |
 | `actuate providers` | List providers and the `.dev.vars` entries they read |
@@ -18,6 +18,8 @@ The `actuate` command, and `@actuate/cli/testing` for your tests. Projects made 
 Every command has `--help` with examples. Run commands take `--local` for `actuate dev`; most take `--json`. Exit codes: 0 success, 1 failure (errors found, tests failed, deploy refused, a run that ended `FAILED`), 2 wrong usage.
 
 ## Testing
+
+In a project made with `npm create actuate my-bot -- --template refund-order`:
 
 ```ts
 // actuator.test.ts: run with `npx actuate test`
@@ -28,7 +30,7 @@ import actuator from "./actuator.js";
 
 test("refunds after approval", async () => {
   const t = testActuator(actuator, { config: { approver: "lead" } });
-  const run = await t.start({ orderId: "A-1001", amount: 20 });
+  const run = await t.start({ orderId: "A-1001", billId: "bill-1", amount: 60 });
   await t.approve();                          // through the signed link, as a click would
   assert.equal(t.run(run.runId).status, "COMPLETED");
   assert.equal(t.refunds.length, 1);          // recording fakes for every provider
@@ -48,7 +50,7 @@ The plan comes from `--plan`, else `ACTUATE_PLAN`, else your account (`GET /v1/m
 
 > Outside a project, use `npx @actuate/cli <command>`: the unscoped `actuate` package on npm is unrelated.
 
-Reference: [CLI](https://actuate.run/docs/reference/cli/). Requires Node.js 22 or later (22.13 or later for `node:sqlite` without a flag).
+Reference: [CLI](https://actuate.run/docs/reference/cli/). Requires Node.js 22.19 or later.
 
 ---
 

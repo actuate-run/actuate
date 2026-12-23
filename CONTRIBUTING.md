@@ -10,7 +10,7 @@ Thanks for helping. Bug reports, docs fixes, new provider adapters and runtime i
 
 ## Setup
 
-Node.js 22 or later and pnpm 10.
+Node.js 22.19 or later and pnpm 10.
 
 ```bash
 pnpm install

@@ -29,7 +29,7 @@
     "dist"
   ],
   "engines": {
-    "node": ">=22"
+    "node": ">=22.19"
   },
   "scripts": {
     "build": "tsup src/bin.ts src/index.ts src/testing.ts src/dev-runtime.ts src/test-register.ts src/test-loader.ts --format esm --target node22 --dts --clean --external cloudflare:workers",

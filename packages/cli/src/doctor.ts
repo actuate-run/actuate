@@ -37,7 +37,7 @@ export async function doctor(cwd: string, file = "actuator.ts", opts: { offline?
   // Node
   const [major = 0, minor = 0] = process.versions.node.split(".").map(Number);
   if (major < 22) add("node", "fail", `Node.js ${process.versions.node}: Actuate needs Node.js 22 or later.`, "Install Node.js 22 LTS or later.");
-  else if (major === 22 && minor < 13) add("node", "warn", `Node.js ${process.versions.node}: node:sqlite needs a flag before 22.13 (actuate test adds it).`, "Upgrade to Node.js 22.13 or later.");
+  else if (major === 22 && minor < 19) add("node", "warn", `Node.js ${process.versions.node}: actuate dev needs Node.js 22.19 or later (wrangler refuses older versions).`, "Upgrade to Node.js 22.19 or later.");
   else add("node", "ok", `Node.js ${process.versions.node}`);
 
   const cliVersion = ownVersion();

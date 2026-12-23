@@ -1,7 +1,7 @@
 {
   "name": "@actuate/providers",
   "version": "0.8.0",
-  "description": "Bring-your-own-credentials provider adapters for Actuate: Telegram, WhatsApp Cloud, Resend, Stripe, Chip, ToyyibPay, Billplz, Anthropic, OpenAI, Google.",
+  "description": "Bring-your-own-credentials provider adapters for Actuate: Telegram, WhatsApp Cloud, Slack, Discord, Resend, custom webhooks, Stripe, Chip, ToyyibPay, Billplz, Anthropic, OpenAI, Google and any OpenAI-compatible API.",
   "license": "Apache-2.0",
   "type": "module",
   "repository": {
@@ -38,6 +38,8 @@
     "actuate",
     "telegram",
     "whatsapp",
+    "slack",
+    "discord",
     "stripe",
     "billplz",
     "toyyibpay",

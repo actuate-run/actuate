@@ -39,19 +39,21 @@ claude mcp add --transport http fix_customer_record http://localhost:8787/mcp
 
 Then ask: *"Customer 812 paid by bank transfer, move them to pro."* The link to approve appears in the `actuate dev` terminal. Leave out `-- --template fix-record` for a bare starter.
 
-Needs Node.js 22.13 or later. Run `npx actuate` inside the project folder, after `npm install`: the CLI is a dependency of the project, not a global command.
+Needs Node.js 22.19 or later. Run `npx actuate` inside the project folder, after `npm install`: the CLI is a dependency of the project, not a global command.
 
 ## Example
 
-A refund tool an agent can't misuse: amounts are capped by the schema, anything above RM 100 waits for a manager, and a retried call never refunds twice.
+A refund tool with limits the agent can't change: amounts are capped by the schema, anything above RM 100 waits for a manager, and a repeated call for the same order gets the first refund back.
 
 ```ts
 import { defineActuator, z } from "@actuate/sdk";
 
 export default defineActuator({
   name: "refund_order",
-  description: "Refund an order. Above RM 100 a manager approves first. Each order is refunded once.",
+  description: "Refund an order. Above RM 100 a manager approves first. Calling it again for the same order returns the first refund.",
   input: z.object({ orderId: z.string(), billId: z.string(), amount: z.number().positive().max(500) }),
+  // Calling again for the same order returns the first run, for 24 hours after it completes.
+  idempotencyKey: ["orderId"],
   capabilities: ["payment", "messaging"],
   async run(ctx, input) {
     if (input.amount > 100) {
@@ -63,14 +65,16 @@ export default defineActuator({
       });
       if (!decision?.approved) return { status: "DECLINED", note: decision?.note ?? "timed out" };
     }
-    // A finished step never runs again: if the agent retries, it gets this result back, not a second refund.
-    const refund = await ctx.step.do("refund", ({ idempotencyKey }) =>
-      ctx.payment.refund({ billId: input.billId, amount: input.amount, idempotencyKey }),
+    // A finished step never runs again. If this one is cut off halfway, the key lets Stripe spot the repeat.
+    const refund = await ctx.step.do("refund", () =>
+      ctx.payment.refund({ billId: input.billId, amount: input.amount, idempotencyKey: `refund:${input.orderId}` }),
     );
     return { status: "REFUNDED", refundId: refund.id };
   },
 });
 ```
+
+For a refund that is also recorded, and refused for good once it has been made, start from the [`refund-order` template](https://github.com/actuate-run/templates/tree/main/refund-order).
 
 Run it with `npx actuate dev` and give it to your agent straight away, with no account:
 
@@ -78,7 +82,7 @@ Run it with `npx actuate dev` and give it to your agent straight away, with no a
 claude mcp add --transport http refund_order http://localhost:8787/mcp
 ```
 
-Then `npx actuate deploy` hosts it:
+Then `npx actuate login` and `npx actuate deploy` host it. This one takes payments, so it needs the Maker plan (US$9 a month), with your payment and messaging providers set up in the dashboard first. `fix-record` above runs on the free Sandbox plan.
 
 ```bash
 claude mcp add --transport http refund_order https://run.actuate.run/a/<actuator-id>/mcp \
@@ -91,10 +95,10 @@ A self-hosted actuator serves the same tool at `/mcp` of its own URL, next to th
 
 ## What you get
 
-- **Finished steps never repeat.** `ctx.step.do` journals each step, so replays and retried tool calls get the stored result back. A step that fails partway can run again, so provider calls carry an idempotency key that stays the same on every attempt.
+- **Finished steps never repeat.** `ctx.step.do` journals each step, so replays and retried tool calls get the stored result back. A step that fails partway can run again, so provider calls carry an idempotency key that stays the same on every attempt. Stripe and Resend use it to skip the repeat; Chip, ToyyibPay, Billplz and most chat APIs take no key, so [check your provider](https://actuate.run/docs/concepts/capabilities/#deduplication-by-provider) before you add retries.
 - **Free waits.** `sleep`, `sleepUntil` and `waitForEvent` hibernate the run. Nothing runs, and nothing is billed, until it wakes.
 - **People in the loop.** `waitForApproval` and `waitForInput` send a signed, single-use link, with Approve and Reject buttons in Telegram, Slack and Discord, and resume when someone answers.
-- **Its own database.** A SQLite database per actuator, with parameterised queries, migrations, and CSV and `.sql` export.
+- **Its own database.** A SQLite database per actuator, with parameterised queries, migrations and CSV export. The hosted platform also exports it as `.sql`.
 - **Your accounts.** Telegram, WhatsApp, Slack, Discord, email, or any URL through a custom webhook; Stripe, Chip, ToyyibPay and Billplz; Anthropic, OpenAI, Google or any OpenAI-compatible API. Credentials are yours and never reach the model.
 - **Schema-checked tools.** Your Zod schemas become the MCP tool, and input is validated before anything runs. The hosted platform also generates an OpenAPI document.
 - **Replay-safe by lint.** `actuate check` flags network calls, provider calls, clocks and randomness outside a step before you deploy.
@@ -132,11 +136,11 @@ Each actuator is a Durable Object with its own SQLite database. Steps are journa
 | [`@actuate/runtime`](packages/runtime) | The step engine: journal, replay, sleeps, events, approvals and input links. Runs on `workerd` with SQLite |
 | [`@actuate/cli`](packages/cli) | The `actuate` command (`init`, `dev`, `test`, `check`, `deploy`, `run`, `logs`, `doctor`, ...) and the test harness `@actuate/cli/testing` |
 | [`@actuate/providers`](packages/providers) | Bring-your-own-credentials adapters for messaging, payments and LLMs |
-| [`create-actuate`](packages/create-actuate) | `npm create actuate`, with [12 templates](https://github.com/actuate-run/templates) |
+| [`create-actuate`](packages/create-actuate) | `npm create actuate`, with [15 templates](https://github.com/actuate-run/templates) |
 
 ## Hosted or self-hosted
 
-- **Hosted, at [actuate.run](https://actuate.run):** `npx actuate deploy`, a dashboard with runs, approvals and tables, OAuth sign-in and limits for your agents, and plans with hard monthly limits (no surprise bills). Free Sandbox plan.
+- **Hosted, at [actuate.run](https://actuate.run):** `npx actuate deploy`, a dashboard with runs, approvals and tables, OAuth sign-in and limits for your agents, and plans with hard monthly limits (no surprise bills). The free Sandbox plan sends messages through Telegram or a custom webhook; payments, LLMs and the other channels need Maker.
 - **Self-hosted:** the open-source runtime runs an actuator as a Worker plus a SQLite-backed Durable Object, on Cloudflare or plain `workerd`, with no Actuate account. It serves MCP and the runtime HTTP API behind your own tokens. See [Self-hosting](https://actuate.run/docs/guides/self-hosting/).
 
 ## Stability
@@ -152,7 +156,7 @@ pnpm install
 pnpm check   # build, typecheck and test: unit tests on node:sqlite, end to end on workerd via Miniflare
 ```
 
-Requires Node.js 22 or later and pnpm 10.
+Requires Node.js 22.19 or later and pnpm 10.
 
 ## License
 

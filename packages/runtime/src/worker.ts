@@ -408,7 +408,7 @@ export function createRuntime<E extends RuntimeEnv = RuntimeEnv>(actuator: Actua
           return html(approvalPage(actuator.name, token, await m.describeLink(token)));
         }
         if (path === "/approve" && method === "POST") {
-          const form = new URLSearchParams((await request.text()).slice(0, 64 * 1024));
+          const form = new URLSearchParams((await request.text()).slice(0, 256 * 1024));
           const result = await m.decide(String(form.get("token") ?? ""), {
             note: form.get("note") ?? undefined,
             text: form.get("text") ?? undefined,
