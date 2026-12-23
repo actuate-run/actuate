@@ -13,8 +13,8 @@ export const MIN_NODE = "22.13";
  * be asked for the current list (offline, rate-limited): any folder there with an actuator.ts is a template.
  */
 export const KNOWN_TEMPLATES: readonly string[] = [
-  "approve-deploy", "approve-message", "daily-report", "deposit-reminder", "escalate-to-human", "github-release-telegram", "lead-intake",
-  "order-status", "payment-reconciler", "refund-order", "schedule-follow-up", "support-escalation",
+  "approve-deploy", "approve-message", "daily-report", "deposit-reminder", "escalate-to-human", "find-missing-orders", "fix-record",
+  "github-release-telegram", "lead-intake", "order-status", "pack-when-paid", "payment-reconciler", "refund-order", "schedule-follow-up", "support-escalation",
 ];
 
 /**
