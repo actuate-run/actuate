@@ -188,7 +188,9 @@ class Pass {
       throw new ActuatorError(`ctx.step.${kind}: step name must be a non-empty string of at most 200 characters.`);
     }
     if (this.inStep !== null) {
-      throw new ActuatorError(`ctx.step.${kind}("${name}") was called inside step "${this.inStep}". Steps cannot be nested.`);
+      throw new ActuatorError(
+        `ctx.step.${kind}("${name}") was called while step "${this.inStep}" was still running. Steps run one at a time: they cannot be nested, or started together with Promise.all. Await each step before the next; to do several things at once, use Promise.all inside one step.`,
+      );
     }
     if (this.seen.has(name)) {
       throw new ActuatorError(

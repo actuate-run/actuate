@@ -174,6 +174,16 @@ describe("step.do", () => {
       },
     });
     expect((await harness(nested).start()).run.error?.message).toMatch(/cannot be nested/);
+
+    const together = defineActuator({
+      name: "together",
+      description: "test",
+      input: z.object({}),
+      async run(ctx) {
+        await Promise.all([ctx.step.do("a", async () => 1), ctx.step.do("b", async () => 2)]);
+      },
+    });
+    expect((await harness(together).start()).run.error?.message).toMatch(/ctx\.step\.do\("b"\) was called while step "a" was still running.*Promise\.all/);
   });
 });
 
