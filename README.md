@@ -18,11 +18,11 @@
 <p align="center">
   <a href="LICENSE"><img alt="License: Apache-2.0" src="https://img.shields.io/badge/license-Apache--2.0-c2410c" /></a>
   <img alt="TypeScript" src="https://img.shields.io/badge/TypeScript-strict-141413" />
-  <img alt="MCP" src="https://img.shields.io/badge/MCP-hosted%2C%20streamable%20HTTP-141413" />
+  <img alt="MCP" src="https://img.shields.io/badge/MCP-streamable%20HTTP%20%2B%20Tasks-141413" />
   <img alt="Runs on Cloudflare Workers" src="https://img.shields.io/badge/runs%20on-Cloudflare%20Workers-141413" />
 </p>
 
-**Actuate turns one TypeScript file into a tool your AI agent can call: over MCP on the hosted platform, or over HTTP wherever it runs.** The tool checks its input against a schema, runs each step exactly once, sleeps for days at no cost, waits for payments, replies or a person's approval, and keeps its own SQLite database. Your messaging, payment and LLM keys stay out of the prompt.
+**Actuate turns one TypeScript file into a tool your AI agent can call, over MCP or HTTP: on your machine, on your own Cloudflare account, or hosted.** The tool checks its input against a schema, never repeats a step that finished, sleeps for days at no cost, waits for payments, replies or a person's approval, and keeps its own SQLite database. Your messaging, payment and LLM keys stay out of the prompt.
 
 ```bash
 npm create actuate my-bot
@@ -50,7 +50,7 @@ export default defineActuator({
       // The run pauses here (for hours if it must) until the manager taps a signed link.
       const decision = await ctx.step.waitForApproval("manager", {
         message: `Refund RM ${input.amount} for order ${input.orderId}?`,
-        notify: "@shop_manager",
+        notify: "owner", // you, by email; or a chat ID or email address for someone else
         timeout: "24 hours",
       });
       if (!decision?.approved) return { status: "DECLINED", note: decision?.note ?? "timed out" };
@@ -64,7 +64,13 @@ export default defineActuator({
 });
 ```
 
-In the project folder, run it locally with `npx actuate dev` and deploy it with `npx actuate deploy`, then give it to your agent:
+Run it with `npx actuate dev` and give it to your agent straight away, with no account:
+
+```bash
+claude mcp add --transport http refund_order http://localhost:8787/mcp
+```
+
+Then `npx actuate deploy` hosts it:
 
 ```bash
 claude mcp add --transport http refund_order https://run.actuate.run/a/<actuator-id>/mcp \
@@ -73,16 +79,16 @@ claude mcp add --transport http refund_order https://run.actuate.run/a/<actuator
 
 Any MCP client works: Claude Code, Claude Desktop, Cursor, VS Code, or your own agent through an MCP SDK. Each hosted actuator also has an HTTP endpoint and an OpenAPI document. See [Connect your agent](https://actuate.run/docs/guides/connect-your-agent/).
 
-The MCP endpoint is part of the hosted platform, not the open-source runtime. A self-hosted actuator is called over the [runtime HTTP API](https://actuate.run/docs/reference/runtime-http/) (`POST /run`), which your agent can use as an HTTP tool. Give the agent `ACTUATE_RUN_TOKEN`, which can only start and read runs, never `ACTUATE_TOKEN`: that one can approve.
+A self-hosted actuator serves the same tool at `/mcp` of its own URL, next to the [runtime HTTP API](https://actuate.run/docs/reference/runtime-http/). Give the agent `ACTUATE_RUN_TOKEN` as its bearer token, which can only start and read runs, never `ACTUATE_TOKEN`: that one can approve. The hosted platform adds OAuth sign-in for MCP clients, one endpoint for all your actuators, and limits and analytics for each agent.
 
 ## What you get
 
-- **Exactly once.** `ctx.step.do` journals each step. Replays and retried tool calls get the stored result back.
+- **Finished steps never repeat.** `ctx.step.do` journals each step, so replays and retried tool calls get the stored result back. A step that fails partway can run again, so provider calls carry an idempotency key that stays the same on every attempt.
 - **Free waits.** `sleep`, `sleepUntil` and `waitForEvent` hibernate the run. Nothing runs, and nothing is billed, until it wakes.
 - **People in the loop.** `waitForApproval` and `waitForInput` send a signed, single-use link, with Approve and Reject buttons in Telegram, Slack and Discord, and resume when someone answers.
 - **Its own database.** A SQLite database per actuator, with parameterised queries, migrations, and CSV and `.sql` export.
 - **Your accounts.** Telegram, WhatsApp, Slack, Discord, email, or any URL through a custom webhook; Stripe, Chip, ToyyibPay and Billplz; Anthropic, OpenAI, Google or any OpenAI-compatible API. Credentials are yours and never reach the model.
-- **Schema-checked tools.** Input is validated before anything runs. The hosted platform generates MCP tools and OpenAPI from your Zod schemas.
+- **Schema-checked tools.** Your Zod schemas become the MCP tool, and input is validated before anything runs. The hosted platform also generates an OpenAPI document.
 - **Replay-safe by lint.** `actuate check` flags network calls, provider calls, clocks and randomness outside a step before you deploy.
 - **Tested before it ships.** `actuate test` runs your tests on the real engine with a clock you control, recording fakes and a rows meter, and `actuate dev` and `actuate check --platform` apply the hosted platform's guards and deploy checks locally.
 - **Open source.** The SDK, runtime, CLI and provider adapters are Apache-2.0. Self-host on Cloudflare Workers, or use the hosted platform at [actuate.run](https://actuate.run).
@@ -118,12 +124,12 @@ Each actuator is a Durable Object with its own SQLite database. Steps are journa
 | [`@actuate/runtime`](packages/runtime) | The step engine: journal, replay, sleeps, events, approvals and input links. Runs on `workerd` with SQLite |
 | [`@actuate/cli`](packages/cli) | The `actuate` command (`init`, `dev`, `test`, `check`, `deploy`, `run`, `logs`, `doctor`, ...) and the test harness `@actuate/cli/testing` |
 | [`@actuate/providers`](packages/providers) | Bring-your-own-credentials adapters for messaging, payments and LLMs |
-| [`create-actuate`](packages/create-actuate) | `npm create actuate`, with [11 templates](https://github.com/actuate-run/templates) |
+| [`create-actuate`](packages/create-actuate) | `npm create actuate`, with [12 templates](https://github.com/actuate-run/templates) |
 
 ## Hosted or self-hosted
 
-- **Hosted, at [actuate.run](https://actuate.run):** `npx actuate deploy`, a dashboard with runs, approvals and tables, MCP for your agents, and plans with hard monthly limits (no surprise bills). Free Sandbox plan.
-- **Self-hosted:** the open-source runtime runs an actuator as a Worker plus a SQLite-backed Durable Object, on Cloudflare or plain `workerd`, with no Actuate account. It serves the runtime HTTP API; MCP and OpenAPI come with the hosted platform. See [Self-hosting](https://actuate.run/docs/guides/self-hosting/).
+- **Hosted, at [actuate.run](https://actuate.run):** `npx actuate deploy`, a dashboard with runs, approvals and tables, OAuth sign-in and limits for your agents, and plans with hard monthly limits (no surprise bills). Free Sandbox plan.
+- **Self-hosted:** the open-source runtime runs an actuator as a Worker plus a SQLite-backed Durable Object, on Cloudflare or plain `workerd`, with no Actuate account. It serves MCP and the runtime HTTP API behind your own tokens. See [Self-hosting](https://actuate.run/docs/guides/self-hosting/).
 
 ## Stability
 

@@ -5,6 +5,9 @@
   "devDependencies": {
     "@actuate/runtime": "workspace:*",
     "@actuate/sdk": "workspace:*",
+    "@modelcontextprotocol/client": "2.4.0",
+    "@modelcontextprotocol/ext-tasks": "0.2.3",
+    "@modelcontextprotocol/sdk": "1.32.2",
     "esbuild": "^0.25.0",
     "miniflare": "^4.20251101.0",
     "@actuate/providers": "workspace:*"

@@ -75,7 +75,7 @@ describe("scaffold", () => {
     for (const broken of [new Response("rate limited", { status: 403 }), new Response("<html>"), Response.json({ tree: [] })]) {
       expect(await templateNames("main", (async () => broken.clone()) as unknown as typeof fetch)).toEqual([...KNOWN_TEMPLATES]);
     }
-    expect(KNOWN_TEMPLATES).toHaveLength(11);
+    expect(KNOWN_TEMPLATES).toHaveLength(12);
     expect([...KNOWN_TEMPLATES]).toEqual([...KNOWN_TEMPLATES].sort());
     // Nothing was created for a template that doesn't exist.
     expect(readdirSync(dir)).toEqual([]);

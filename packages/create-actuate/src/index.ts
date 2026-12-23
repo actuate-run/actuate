@@ -13,7 +13,7 @@ export const MIN_NODE = "22.13";
  * be asked for the current list (offline, rate-limited): any folder there with an actuator.ts is a template.
  */
 export const KNOWN_TEMPLATES: readonly string[] = [
-  "approve-message", "daily-report", "deposit-reminder", "escalate-to-human", "github-release-telegram", "lead-intake",
+  "approve-deploy", "approve-message", "daily-report", "deposit-reminder", "escalate-to-human", "github-release-telegram", "lead-intake",
   "order-status", "payment-reconciler", "refund-order", "schedule-follow-up", "support-escalation",
 ];
 
@@ -111,7 +111,7 @@ Before you call a change done:
 2. \`npx actuate test\`: the tests (\`*.test.ts\`, written with \`@actuate/cli/testing\`). Add one
    for each behaviour you change; pin passes and rows written with \`t.usage(runId)\`.
 3. \`npx actuate dev\`, then \`npx actuate run '{...}' --local\` and \`npx actuate logs <runId> --local\`
-   to try it by hand. Local runs get the platform's guards and show rows read and written.
+   to try it by hand, or connect an agent to \`http://localhost:8787/mcp\`. Local runs get the platform's guards and show rows read and written.
 4. \`npx actuate deploy --dry-run\`, and only then \`npx actuate deploy\`. Every deploy that reaches
    the platform counts against the monthly deploy budget, including one the platform refuses.
    \`deploy\` stops on its own check errors before it uploads, and that, like \`--dry-run\`, uses none.

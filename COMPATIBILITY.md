@@ -11,7 +11,7 @@ The five packages (`@actuate/sdk`, `@actuate/runtime`, `@actuate/cli`, `@actuate
 | **The actuator contract**, `@actuate/sdk` | `defineActuator` and its fields; `ctx` (`step`, `db`, `log`, `trigger`, `notifyOwner`, the `messaging`, `payment` and `http` clients); `secret`; durations; the error classes; every exported name (held by a test, `packages/sdk/test/api-surface.test.ts`) |
 | **Run semantics** | What a step, a sleep and a wait do on replay; what a wait resolves to; how idempotency keys are derived and matched. See [Behaviour you can rely on](#behaviour-you-can-rely-on) |
 | **The journal** | A runtime opens and upgrades databases written by earlier versions. See [The journal](#the-journal) |
-| **The runtime HTTP API**, `createRuntime` from `@actuate/runtime/worker` | Routes, request and response fields, status codes, and `createRuntime`'s options |
+| **The runtime HTTP API**, `createRuntime` from `@actuate/runtime/worker` | Routes, request and response fields, status codes, and `createRuntime`'s options. `POST /mcp` follows the MCP versions it lists; support for an old one may end in a minor release, once the clients that need it are gone |
 | **The CLI** | Command names, flags, exit codes and `--json` output; `@actuate/cli/testing` |
 | **Hosted platform** | The platform API (`api.actuate.run/v1`), the run and MCP endpoints, and the error codes in tool errors |
 

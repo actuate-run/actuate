@@ -545,7 +545,7 @@ const GROUPS: Array<[string, string[]]> = [
 ];
 
 export function mainHelp(): string {
-  const lines = ["actuate: durable TypeScript actuators with SQLite, served over MCP when deployed to Actuate", "", `Usage: ${CLI} <command> [options]`];
+  const lines = ["actuate: durable TypeScript actuators with SQLite, served to AI agents over MCP", "", `Usage: ${CLI} <command> [options]`];
   for (const [title, names] of GROUPS) {
     lines.push("", title);
     for (const n of names) {
