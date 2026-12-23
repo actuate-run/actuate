@@ -1,5 +1,12 @@
 # @actuate/providers
 
+## 0.8.0
+
+### Patch Changes
+
+- Updated dependencies [43632df]
+  - @actuate/sdk@0.8.0
+
 ## 0.7.1
 
 ### Patch Changes
