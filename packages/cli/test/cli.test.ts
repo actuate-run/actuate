@@ -22,15 +22,35 @@ describe("actuate (usage)", () => {
       expect(help.out).toMatch(new RegExp(`^  ${c} `, "m"));
     }
     const deploy = await runCli(["deploy", "--help"]);
-    expect(deploy.out).toContain("Usage: actuate deploy [file]");
+    expect(deploy.out).toContain("Usage: npx actuate deploy [file]");
     expect(deploy.out).toContain("--dry-run");
-    expect(deploy.out).toContain("Examples\n  actuate deploy --dry-run");
+    expect(deploy.out).toContain("Examples\n  npx actuate deploy --dry-run");
+    expect(deploy.out).toContain("ACTUATE_API_TOKEN=ak_... npx actuate deploy --json");
+    // The deploy budget, as the Limits page states it: a check error here uploads nothing and uses no deploy.
+    expect(deploy.out).toContain("Stops on errors, before anything is uploaded, so no deploy is used.");
+    expect(deploy.out).toContain("https://actuate.run/docs/reference/limits/#deploy-budget");
     expect((await runCli(["help", "test"])).out).toContain("@actuate/cli/testing");
     expect((await runCli(["--version"])).out).toMatch(/^\d+\.\d+\.\d+/);
   });
 
+  it("writes every usage line and example as it has to be typed in a project: npx actuate, never a bare actuate", async () => {
+    const commands = ["init", "doctor", "dev", "test", "check", "run", "logs", "event", "approve", "reject", "answer", "cancel", "deploy", "login", "providers"];
+    for (const c of commands) {
+      const help = (await runCli([c, "--help"])).out;
+      const [usage] = help.split("\n");
+      const examples = help.includes("\nExamples\n") ? help.split("\nExamples\n")[1]!.split("\n\n")[0]!.split("\n") : [];
+      // init runs before a project exists, where `npx actuate` would find npm's unrelated "actuate" package.
+      const prefix = c === "init" ? "npx @actuate/cli init" : `npx actuate ${c}`;
+      expect(usage, c).toMatch(new RegExp(`^Usage: ${prefix}`));
+      for (const example of examples) expect(example.replace(/^  (?:[A-Z_]+=\S+ )?/, ""), `${c}: ${example}`).toMatch(new RegExp(`^${prefix}( |$)`));
+    }
+    const help = (await runCli(["--help"])).out;
+    expect(help).toContain("Usage: npx actuate <command> [options]");
+    expect(help).toContain("A typical loop: npx actuate check && npx actuate test");
+  });
+
   it("exits 2 with a suggestion for an unknown command or option", async () => {
-    expect(await runCli(["deplyo"])).toMatchObject({ code: 2, err: expect.stringContaining("Did you mean `actuate deploy`?") });
+    expect(await runCli(["deplyo"])).toMatchObject({ code: 2, err: expect.stringContaining("Did you mean `npx actuate deploy`?") });
     expect(await runCli(["logs", "--bogus"])).toMatchObject({ code: 2, err: expect.stringContaining("Unknown option '--bogus'") });
     expect(await runCli(["run", "not json", "--local"])).toMatchObject({ code: 2, err: expect.stringContaining("must be JSON, in single quotes") });
     expect(await runCli(["dev", "--port", "x"])).toMatchObject({ code: 2, err: expect.stringContaining("--port must be a port number") });
@@ -128,7 +148,8 @@ describe("run commands against actuate dev (--local)", () => {
       const res = await runCli(["run", '{"name":"Aina"}', "--local", "--port", String(srv.port), "--idempotency-key", "k1"]);
       expect(res.code).toBe(0);
       expect(res.out).toContain("1 pass · 9 rows written · 12 rows read");
-      expect(res.out).toContain(`actuate approve run_x --step ok --local --port ${srv.port}`);
+      expect(res.out).toContain(`npx actuate approve run_x --step ok --local --port ${srv.port}`);
+      expect(res.out).toContain(`Logs: npx actuate logs run_x --local --port ${srv.port}`);
       expect(srv.requests[0]).toMatchObject({ method: "POST", path: "/run", body: { name: "Aina" }, headers: { "idempotency-key": "k1" } });
       // --json is always the run record POST /run returned, even for a waiting run (no extra GET).
       const before = srv.requests.length;
@@ -149,7 +170,7 @@ describe("run commands against actuate dev (--local)", () => {
       await srv.close();
     }
     const down = await runCli(["logs", "--local", "--port", String(srv.port)]);
-    expect(down).toMatchObject({ code: 1, err: expect.stringContaining("Start `actuate dev` in another terminal first") });
+    expect(down).toMatchObject({ code: 1, err: expect.stringContaining("Start `npx actuate dev` in another terminal first") });
   });
 
   it("lists runs with filters, and shows one", async () => {
@@ -215,7 +236,7 @@ export default defineActuator({ name: "x", description: "x", input: z.object({})
 
 describe("hosted run commands", () => {
   it("need a login, and read the actuator name from actuator.ts", async () => {
-    expect(await runCli(["logs"], fixture)).toMatchObject({ code: 1, err: expect.stringContaining("Not logged in") });
+    expect(await runCli(["logs"], fixture)).toMatchObject({ code: 1, err: expect.stringContaining("Not logged in. Run `npx actuate login`") });
     const srv = await fakeServer({ "GET /v1/actuators/fixture_greeter/runs?limit=20": [], "GET /v1/actuators/other/runs?limit=20": [404, { error: "Actuator not found" }] });
     vi.stubEnv("ACTUATE_API_TOKEN", "ak_test");
     vi.stubEnv("ACTUATE_API_URL", srv.url);
@@ -255,6 +276,24 @@ describe("actuate login", () => {
   });
 });
 
+describe("hints for a run waiting on a payment", () => {
+  it("suggests the paid event, and points at logs with npx actuate once it is posted", async () => {
+    const waiting = { runId: "run_p", status: "WAITING", passes: 1, steps: [{ name: "wait-for-deposit", status: "WAITING_EVENT", event: "payment.run_p" }], logs: [] };
+    const srv = await fakeServer({ "POST /run": [201, { runId: "run_p", status: "WAITING", passes: 1 }], "GET /runs/run_p": waiting, "POST /events/payment.run_p": { resumed: ["run_p"], buffered: false } });
+    try {
+      const port = ["--local", "--port", String(srv.port)];
+      const run = await runCli(["run", "{}", ...port]);
+      expect(run.out).toContain(`Next\n  npx actuate event payment.run_p '{"status":"paid"}' --local --port ${srv.port}`);
+      const event = await runCli(["event", "payment.run_p", '{"status":"paid"}', ...port]);
+      expect(event.out).toContain(`See where it got to: npx actuate logs run_p --local --port ${srv.port}`);
+      expect(srv.requests.at(-1)).toMatchObject({ path: "/events/payment.run_p", body: { status: "paid" } });
+      expect((await runCli(["event", "--help"])).out).toContain("an empty payload is not a payment");
+    } finally {
+      await srv.close();
+    }
+  });
+});
+
 describe("actuate doctor", () => {
   it("reports each check, offline, as JSON", async () => {
     const res = await runCli(["doctor", "--offline", "--plan", "maker", "--json"], fixture);
@@ -264,7 +303,9 @@ describe("actuate doctor", () => {
     expect(by.load).toMatchObject({ status: "ok", message: 'actuator.ts loads: actuator "fixture_greeter"' });
     expect(by["deploy-checks"]?.status).toBe("ok");
     expect(by["provider:messaging"]).toMatchObject({ status: "info" });
-    expect(by.login).toMatchObject({ status: "info" });
+    expect(by.login).toMatchObject({ status: "info", fix: "npx actuate login" });
+    // Every fix that is a command is one that runs in a new project.
+    for (const r of results as Array<{ fix?: string }>) if (r.fix) expect(r.fix).not.toMatch(/(^|`)actuate /);
     expect(by.tests).toMatchObject({ status: "warn" });
     // The fixture has no package.json, so the SDK isn't "installed" there: a failure, exit 1.
     expect(res.code).toBe(results.some((r) => r.status === "fail") ? 1 : 0);

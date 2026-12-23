@@ -1,8 +1,21 @@
 import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { basename, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { parseArgs } from "node:util";
 
 export const TEMPLATES_REPO = "actuate-run/templates";
+
+/** The oldest Node.js a scaffolded project runs on: `testActuator` needs node:sqlite, on by default from 22.13. */
+export const MIN_NODE = "22.13";
+
+/**
+ * The templates in the repository when this version was released. Only what an error falls back to when GitHub can't
+ * be asked for the current list (offline, rate-limited): any folder there with an actuator.ts is a template.
+ */
+export const KNOWN_TEMPLATES: readonly string[] = [
+  "approve-message", "daily-report", "deposit-reminder", "escalate-to-human", "github-release-telegram", "lead-intake",
+  "order-status", "payment-reconciler", "refund-order", "schedule-follow-up", "support-escalation",
+];
 
 /**
  * The range scaffolded projects use for @actuate/sdk and @actuate/cli: this package's own
@@ -99,8 +112,10 @@ Before you call a change done:
    for each behaviour you change; pin passes and rows written with \`t.usage(runId)\`.
 3. \`npx actuate dev\`, then \`npx actuate run '{...}' --local\` and \`npx actuate logs <runId> --local\`
    to try it by hand. Local runs get the platform's guards and show rows read and written.
-4. \`npx actuate deploy --dry-run\`, and only then \`npx actuate deploy\`: every deploy attempt
-   counts against the monthly deploy budget, failed ones included.
+4. \`npx actuate deploy --dry-run\`, and only then \`npx actuate deploy\`. Every deploy that reaches
+   the platform counts against the monthly deploy budget, including one the platform refuses.
+   \`deploy\` stops on its own check errors before it uploads, and that, like \`--dry-run\`, uses none.
+   The rule: https://actuate.run/docs/reference/limits/#deploy-budget
 
 Mark API keys and tokens in the config schema with \`secret(z.string())\` and set their values in the
 dashboard (Config tab), not in \`actuate.config.json\`, which is committed. For \`actuate dev\`, put them
@@ -115,6 +130,7 @@ export function scaffoldFiles(name: string, actuatorSource: string, extra: Recor
     name,
     private: true,
     type: "module",
+    engines: { node: `>=${MIN_NODE}` },
     scripts: {
       dev: "actuate dev",
       test: "actuate test",
@@ -161,7 +177,10 @@ async function fetchTemplate(template: string, ref: string, doFetch: typeof fetc
   const raw = (file: string) => `https://raw.githubusercontent.com/${TEMPLATES_REPO}/${ref}/${template}/${file}`;
   const res = await doFetch(raw("actuator.ts"));
   if (!res.ok) {
-    throw new Error(`Template "${template}" not found in ${TEMPLATES_REPO}@${ref} (HTTP ${res.status}). Templates: https://github.com/${TEMPLATES_REPO}`);
+    const names = await templateNames(ref, doFetch);
+    throw new Error(
+      `Template "${template}" not found in ${TEMPLATES_REPO}@${ref} (HTTP ${res.status}).\nTemplates: ${names.join(", ")}\nWhat each one does: https://github.com/${TEMPLATES_REPO}`,
+    );
   }
   const files: Record<string, string> = { "actuator.ts": await res.text() };
   // actuator.test.ts: a template's own test, written with @actuate/cli/testing.
@@ -170,6 +189,74 @@ async function fetchTemplate(template: string, ref: string, doFetch: typeof fetc
     if (r.ok) files[optional] = await r.text();
   }
   return files;
+}
+
+/**
+ * The template names at `ref`: every top-level folder of the templates repository with an actuator.ts, asked of
+ * GitHub in one request. Falls back to KNOWN_TEMPLATES when that fails; never throws.
+ */
+export async function templateNames(ref = "main", doFetch: typeof fetch = fetch): Promise<string[]> {
+  try {
+    const res = await doFetch(`https://api.github.com/repos/${TEMPLATES_REPO}/git/trees/${encodeURIComponent(ref)}?recursive=1`, {
+      headers: { accept: "application/vnd.github+json", "user-agent": "create-actuate" },
+      signal: AbortSignal.timeout(5_000),
+    });
+    if (res.ok) {
+      const { tree } = (await res.json()) as { tree?: Array<{ path?: string }> };
+      const names = (tree ?? []).map((e) => /^([a-z0-9][a-z0-9-]*)\/actuator\.ts$/.exec(e.path ?? "")?.[1]).filter((n): n is string => Boolean(n));
+      if (names.length) return names.sort();
+    }
+  } catch {
+    // Offline, rate-limited or not JSON: the built-in list will do.
+  }
+  return [...KNOWN_TEMPLATES];
+}
+
+export interface CreateArgs {
+  dir?: string;
+  template?: string;
+  ref?: string;
+  help: boolean;
+  /** What to tell the user about how the arguments were read, e.g. that npm took a flag for itself. */
+  notes: string[];
+}
+
+const NEEDS_SEPARATOR = "npm create actuate my-bot -- --template <name>";
+
+/**
+ * Read `npm create actuate`'s arguments, including the flags npm took for itself. Without a `--` before them, npm
+ * treats `--template lead-intake` as its own setting: the program gets no flag, `npm_config_template=true` in its
+ * environment, and the value as one more positional. With `--template=lead-intake`, the value is in
+ * `npm_config_template`. Both are recovered here, with a note, so the template asked for is the one created; when
+ * it can't be told which positional is which, this throws with the command to run instead.
+ */
+export function parseCreateArgs(argv: readonly string[], env: Record<string, string | undefined> = {}): CreateArgs {
+  const { values, positionals } = parseArgs({
+    args: [...argv],
+    allowPositionals: true,
+    options: { template: { type: "string", short: "t" }, ref: { type: "string" }, help: { type: "boolean", short: "h" } },
+  });
+  const out: CreateArgs = { help: Boolean(values.help), notes: [] };
+  if (values.template) out.template = values.template;
+  if (values.ref) out.ref = values.ref;
+  const rest = [...positionals];
+  // Flags npm took: the value itself (--template=x), or "true" with the value left among the positionals.
+  const taken: Array<["template" | "ref", string]> = [];
+  const template = env.npm_config_template ?? env.npm_config_t;
+  if (!out.template && template) taken.push(["template", template]);
+  if (!out.ref && env.npm_config_ref) taken.push(["ref", env.npm_config_ref]);
+  const valueless = taken.filter(([, v]) => v === "true");
+  if (valueless.length > 1 || (valueless.length === 1 && rest.length === 0) || rest.length > 1 + valueless.length) {
+    if (taken.length) throw new Error(`npm took ${taken.map(([k]) => `--${k}`).join(" and ")} for itself, so create-actuate can't tell what was meant. Put -- before the flags:\n  ${NEEDS_SEPARATOR}`);
+    throw new Error(`Too many arguments: ${rest.slice(1).join(" ")}. Usage: npm create actuate [dir] -- [--template <name>] [--ref <git-ref>]`);
+  }
+  for (const [key, value] of taken) {
+    // The value follows the folder when both are there (`my-bot --template x` leaves `my-bot x`).
+    out[key] = value === "true" ? rest.pop()! : value;
+    out.notes.push(`npm took --${key} for itself; using ${key} "${out[key]}". Put -- before the flags next time: ${NEEDS_SEPARATOR}`);
+  }
+  if (rest[0] !== undefined) out.dir = rest[0];
+  return out;
 }
 
 /** Create a new actuator project. Returns the absolute directory. */

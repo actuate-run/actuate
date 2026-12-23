@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { costLine, formatRun, formatRunList, nextSteps } from "../src/format.js";
+import { costLine, eventPayloadHint, formatRun, formatRunList, nextSteps } from "../src/format.js";
 
 const waiting = {
   runId: "run_1",
@@ -29,10 +29,22 @@ describe("formatting runs", () => {
         '        {"step":"manager ok"}',
         "",
         "Next",
-        "  actuate approve run_1 --step 'manager ok' --local    (or: actuate reject ...)",
-        "  actuate event payment.run_1 '{}' --local",
+        "  npx actuate approve run_1 --step 'manager ok' --local    (or: npx actuate reject ...)",
+        // A payment event: the hint is the payload that pays, not {} (which actuators treat as unpaid).
+        `  npx actuate event payment.run_1 '{"status":"paid"}' --local`,
       ].join("\n"),
     );
+  });
+
+  it("suggests commands that run in a new project: npx actuate, and a payload that fits the event", () => {
+    const run = (steps: Array<{ name: string; status: string; event?: string }>) => nextSteps({ runId: "run_1", status: "WAITING", steps }, " --local");
+    expect(run([{ name: "reply", status: "WAITING_EVENT", event: "reply.run_1" }])).toEqual(["npx actuate event reply.run_1 '{}' --local"]);
+    expect(run([{ name: "deposit", status: "WAITING_EVENT", event: "payment.run_1" }])).toEqual([`npx actuate event payment.run_1 '{"status":"paid"}' --local`]);
+    expect(run([{ name: "ask", status: "WAITING_INPUT" }])).toEqual(['npx actuate answer run_1 "<your answer>" --step ask --local']);
+    expect(eventPayloadHint("payments.x")).toBe("{}");
+    for (const line of run([{ name: "ok", status: "WAITING_APPROVAL" }, { name: "ask", status: "WAITING_INPUT" }, { name: "e", status: "WAITING_EVENT", event: "x" }])) {
+      expect(line).toMatch(/^npx actuate /);
+    }
   });
 
   it("shows the output or the error of a settled run, and no next steps", () => {

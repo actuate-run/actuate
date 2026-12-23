@@ -79,7 +79,7 @@ describe("actuate deploy", () => {
       expect(res.code).toBe(1);
       expect(res.out).toContain("Deploy checks for the Maker plan (from your account).");
       expect(res.out).toContain("No provider configured for: messaging. Add one in the dashboard (Settings → Providers) first.  (provider-missing)");
-      expect(res.err).toContain("a refused deploy still counts against your deploy budget");
+      expect(res.err).toContain("Nothing was uploaded, so no deploy was used; an upload the platform refuses would count against your deploy budget.");
       expect(srv.requests.some((r) => r.path === "/v1/actuators/deploy")).toBe(false);
       const json = await runCli(["deploy", "--json"], fixture);
       expect(json.code).toBe(1);

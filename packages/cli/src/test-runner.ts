@@ -3,6 +3,7 @@ import { existsSync, readFileSync, readdirSync, statSync } from "node:fs";
 import { join, relative, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import { CliError, describePlan, planHint, type ResolvedPlan } from "./account.js";
+import { CLI } from "./invocation.js";
 import { findPackage, ownModule } from "./load.js";
 
 const TEST_FILE = /\.(test|spec)\.[cm]?[jt]sx?$/;
@@ -88,7 +89,7 @@ export async function deployCheckHeader(cwd: string, plan: ResolvedPlan): Promis
   if (!issues.length) return [];
   const errors = issues.filter((i) => i.severity === "error").length;
   return [
-    `Deploy checks for actuator.ts, ${describePlan(plan)}: ${errors} error(s), ${issues.length - errors} warning(s). They don't fail the tests; \`actuate check --platform\` has the details.`,
+    `Deploy checks for actuator.ts, ${describePlan(plan)}: ${errors} error(s), ${issues.length - errors} warning(s). They don't fail the tests; \`${CLI} check --platform\` has the details.`,
     ...issues.map((i) => `  ${formatIssue(i)}`),
     "",
   ];
@@ -111,7 +112,7 @@ Add one next to your actuator, e.g. actuator.test.ts:
     assert.ok(t.usage(run.runId).rowsWritten < 50); // a budget for rows written
   });
 
-Then run \`actuate test\`. Docs: https://actuate.run/docs/guides/best-practices/#test-before-you-deploy`;
+Then run \`${CLI} test\`. Docs: https://actuate.run/docs/guides/best-practices/#test-before-you-deploy`;
 
 function exec(command: string, args: string[], cwd: string, env: Record<string, string>): Promise<number> {
   return new Promise((done, fail) => {

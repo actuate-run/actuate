@@ -13,6 +13,7 @@ import { parseArgs } from "node:util";
 import { CliError } from "./account.js";
 import { ApiError, DEFAULT_API_URL, api, readCredentials, type Credentials } from "./api.js";
 import { formatRun, formatRunList, type RunJson } from "./format.js";
+import { CLI, CLI_WITHOUT_PROJECT, runnable } from "./invocation.js";
 
 type OptionSpec = { type: "string" | "boolean"; short?: string; arg?: string; help: string; multiple?: boolean };
 type Values = Record<string, string | boolean | string[] | undefined>;
@@ -98,7 +99,7 @@ function target(values: Values, cwd: string): Target {
     return { creds: { apiUrl: `http://localhost:${p}`, token: "" }, base: "", flags: p === 8787 ? " --local" : ` --local --port ${p}`, local: true };
   }
   const creds = readCredentials();
-  if (!creds) throw new CliError("Not logged in. Run `actuate login` to reach the deployed actuator, or pass --local to use `actuate dev`.");
+  if (!creds) throw new CliError(`Not logged in. Run \`${CLI} login\` to reach the deployed actuator, or pass --local to use \`${CLI} dev\`.`);
   const name = actuatorName(values, cwd);
   return { creds, base: `/v1/actuators/${encodeURIComponent(name)}`, flags: values.name ? ` --name ${name}` : "", local: false };
 }
@@ -109,10 +110,10 @@ async function call<T>(t: Target, path: string, init?: RequestInit): Promise<T> 
     return await api<T>(t.creds, `${t.base}${path}`, init);
   } catch (err) {
     if (err instanceof ApiError && err.status === 404 && !t.local && /actuator not found/i.test(err.message)) {
-      throw new CliError(`${err.message}. Deploy it first (\`actuate deploy\`), check --name, or pass --local for \`actuate dev\`.`);
+      throw new CliError(`${err.message}. Deploy it first (\`${CLI} deploy\`), check --name, or pass --local for \`actuate dev\`.`);
     }
     if (err instanceof ApiError && err.status === 401) {
-      throw new CliError(`${err.message}. ${t.local ? "Set ACTUATE_TOKEN in .dev.vars? Then this needs it too." : "Run `actuate login` with a Full token."}`);
+      throw new CliError(`${err.message}. ${t.local ? "Set ACTUATE_TOKEN in .dev.vars? Then this needs it too." : `Run \`${CLI} login\` with a Full token.`}`);
     }
     throw err;
   }
@@ -138,14 +139,14 @@ async function waitingStep(t: Target, runId: string, status: "WAITING_APPROVAL" 
 const COMMANDS: Command[] = [
   {
     name: "init",
-    usage: "actuate init [dir] [--template <name>] [--ref <git-ref>]",
+    usage: `${CLI_WITHOUT_PROJECT} init [dir] [--template <name>] [--ref <git-ref>]`,
     summary: "Create a project: an actuator, an example test, package.json and tsconfig",
     description: "The folder must be empty (a .git folder is fine). Templates come from https://github.com/actuate-run/templates.",
     options: {
       template: { type: "string", short: "t", arg: "<name>", help: "Start from a template, e.g. refund-order or deposit-reminder" },
       ref: { type: "string", arg: "<git-ref>", help: "Branch or tag of the templates repository (default main)" },
     },
-    examples: ["actuate init my-actuator", "actuate init my-refunds --template refund-order"],
+    examples: [`${CLI_WITHOUT_PROJECT} init my-actuator`, `${CLI_WITHOUT_PROJECT} init my-refunds --template refund-order`],
     async run({ args, values, out }) {
       const { scaffold } = await import("create-actuate");
       const dir = args[0] ?? ".";
@@ -153,7 +154,7 @@ const COMMANDS: Command[] = [
         await scaffold({ dir, log: out, ...(str(values, "template") ? { template: str(values, "template")! } : {}), ...(str(values, "ref") ? { ref: str(values, "ref")! } : {}) });
       } catch (err) {
         const message = err instanceof Error ? err.message : String(err);
-        throw new CliError(/not empty/.test(message) ? `${message} Pick a new folder: actuate init my-actuator` : message);
+        throw new CliError(/not empty/.test(message) ? `${message} Pick a new folder: ${CLI_WITHOUT_PROJECT} init my-actuator` : message);
       }
       out(`
 Next:
@@ -167,9 +168,9 @@ Docs: https://actuate.run/docs/getting-started/quickstart/`);
   },
   {
     name: "dev",
-    usage: "actuate dev [file] [--port 8787] [--plan <plan>] [--offline] [--no-guards]",
+    usage: "actuate dev [file] [--port 8787] [--plan <plan>] [--offline] [--no-guards] [--verbose]",
     summary: "Run locally on workerd with real SQLite and alarms, and the platform's guards",
-    description: `Rebuilds on save. Prints messages and approval links to the console unless .dev.vars picks real providers.
+    description: `Rebuilds on save. Prints messages and approval links to the console unless .dev.vars picks real providers. Wrangler runs the worker; its banner and the notes about its own tooling are left out of the output (--verbose shows them, and its interactive keys).
 
 The hosted platform's guards apply, for a plan: per pass at most 1,000 ctx.db statements, 1,000 steps, 20,000 rows written, 5,000,000 rows read, 50 ctx.http requests and 30 s; step results at most 1 MiB; no recursive queries, PRAGMA, ATTACH, printf, randomblob and the like; the plan's longest wait (7 days on Sandbox) and passes per run (200 on Sandbox). A guard fails the pass with the platform's message. Rows are metered with Cloudflare's own counters and shown by \`actuate logs --local\`.`,
     options: {
@@ -177,12 +178,13 @@ The hosted platform's guards apply, for a plan: per pass at most 1,000 ctx.db st
       ...PLAN_OPT,
       ...OFFLINE_OPT,
       "no-guards": { type: "boolean", help: "Don't apply the platform's guards" },
+      verbose: { type: "boolean", help: "Show Wrangler's own output unfiltered: its banner, notes and interactive keys" },
     },
     examples: ["actuate dev", "actuate dev --plan maker", "actuate dev --port 8790 --no-guards"],
     async run({ args, values, cwd }) {
       const [{ dev }, { resolvePlan }] = await Promise.all([import("./dev.js"), import("./account.js")]);
       const plan = await resolvePlan(str(values, "plan"), { online: !values.offline });
-      await dev({ file: args[0] ?? "actuator.ts", port: port(values), cwd, plan, guards: !values["no-guards"] });
+      await dev({ file: args[0] ?? "actuator.ts", port: port(values), cwd, plan, guards: !values["no-guards"], verbose: Boolean(values.verbose) });
     },
   },
   {
@@ -258,7 +260,7 @@ Also warns when actuate.config.json sets a secret config field (secret() in the 
         else {
           for (const d of diagnostics) out(formatDiagnostic(d));
           out(diagnostics.length ? `\n${errors} error(s), ${warnings} warning(s)` : "✓ No replay-safety problems found");
-          out("  (`actuate check --platform` also runs the hosted platform's deploy checks.)");
+          out(`  (\`${CLI} check --platform\` also runs the hosted platform's deploy checks.)`);
         }
         return errors ? 1 : 0;
       }
@@ -292,9 +294,11 @@ Also warns when actuate.config.json sets a secret config field (secret() in the 
     usage: "actuate deploy [file] [--dry-run] [--no-config] [--plan <plan>] [--force] [--json]",
     summary: "Check, bundle and deploy to Actuate",
     description: `1. Runs actuate check and stops on errors.
-2. Bundles the actuator and runs the platform's deploy checks locally (see \`actuate check --help\`), and, logged in, the account's: providers set up, actuator count, deploys left this month. Stops on errors: a refused deploy still counts against the deploy budget.
+2. Bundles the actuator and runs the platform's deploy checks locally (see \`actuate check --help\`), and, logged in, the account's: providers set up, actuator count, deploys left this month. Stops on errors, before anything is uploaded, so no deploy is used.
 3. If the deployed version already runs this exact code, updates only the configuration (no deploy used), or does nothing.
-4. Uploads the bundle with actuate.config.json and prints the URLs.
+4. Uploads the bundle with actuate.config.json and prints the URLs. This is what counts against the deploy budget: every upload that reaches the platform, including one the platform then refuses (which --force can cause).
+
+The rule in full: https://actuate.run/docs/reference/limits/#deploy-budget
 
 --dry-run stops before step 3 and prints the metadata, then the MCP tool entry (name, title, description, schemas and annotations) as agents will see it in tools/list. It uploads nothing and doesn't count as a deploy; logged in, it still reads your account to run its checks.`,
     options: {
@@ -326,7 +330,7 @@ Also warns when actuate.config.json sets a secret config field (secret() in the 
     options: { ...TARGET_OPTS, "idempotency-key": { type: "string", arg: "<key>", help: "A retry with the same key returns the first run" }, ...JSON_OPT },
     examples: [`actuate run '{"name":"Aina"}' --local`, `actuate run '{"orderId":"A-1001"}' --idempotency-key refund-A-1001`],
     async run({ args, values, cwd, out }) {
-      const input = parseJsonArg(args[0], "The input", `actuate run '{"name":"Aina"}'`);
+      const input = parseJsonArg(args[0], "The input", `${CLI} run '{"name":"Aina"}'`);
       const t = target(values, cwd);
       const key = str(values, "idempotency-key");
       const started = await call<RunJson>(t, "/run", { method: "POST", body: JSON.stringify(input), ...(key ? { headers: { "idempotency-key": key } } : {}) });
@@ -337,7 +341,7 @@ Also warns when actuate.config.json sets a secret config field (secret() in the 
       }
       // Steps (and what the run waits for) come with the full run.
       const run = started.status === "WAITING" || started.status === "RUNNING" ? await call<RunJson>(t, `/runs/${encodeURIComponent(started.runId)}`) : started;
-      out(`${formatRun(run, t.flags)}\n\nLogs: actuate logs ${run.runId}${t.flags}`);
+      out(`${formatRun(run, t.flags)}\n\nLogs: ${CLI} logs ${run.runId}${t.flags}`);
       return run.status === "FAILED" ? 1 : 0;
     },
   },
@@ -373,17 +377,17 @@ Also warns when actuate.config.json sets a secret config field (secret() in the 
     name: "event",
     usage: "actuate event <key> ['<json>'] [--local] [--json]",
     summary: "Post an event: resumes runs waiting for it, or buffers it",
-    description: "A dev payment is paid with the event payment.<referenceId>, e.g. actuate event payment.run_0190... '{\"status\":\"paid\"}' --local.",
+    description: `A payment arrives as the event payment.<referenceId>, with a PaymentEvent as its payload: {"status":"paid"} (or "failed", "expired", "refunded", "pending"). Under actuate dev, pay a bill with ${CLI} event payment.run_0190... '{"status":"paid"}' --local; an empty payload is not a payment.`,
     options: { ...TARGET_OPTS, ...JSON_OPT },
     examples: [`actuate event payment.A-1001 '{"status":"paid"}' --local`, "actuate event order.shipped.A-1001"],
     async run({ args, values, cwd, out }) {
       const key = args[0];
-      if (!key) throw new CliError("Which event? actuate event <key> ['<json>']", 2);
-      const payload = parseJsonArg(args[1], "The payload", `actuate event ${key} '{"status":"paid"}'`);
+      if (!key) throw new CliError(`Which event? ${CLI} event <key> ['<json>']`, 2);
+      const payload = parseJsonArg(args[1], "The payload", `${CLI} event ${key} '{"status":"paid"}'`);
       const t = target(values, cwd);
       const res = await call<{ resumed: string[]; buffered: boolean }>(t, `/events/${encodeURIComponent(key)}`, { method: "POST", body: JSON.stringify(payload) });
       if (values.json) out(JSON.stringify(res, null, 2));
-      else if (res.resumed.length) out(`✓ ${key}: resumed ${res.resumed.join(", ")}\n\nSee where ${res.resumed.length === 1 ? "it" : "they"} got to: actuate logs ${res.resumed[0]}${t.flags}`);
+      else if (res.resumed.length) out(`✓ ${key}: resumed ${res.resumed.join(", ")}\n\nSee where ${res.resumed.length === 1 ? "it" : "they"} got to: ${CLI} logs ${res.resumed[0]}${t.flags}`);
       else out(`No run is waiting for ${key}: buffered, so a run that waits for it later gets it at once.`);
     },
   },
@@ -402,7 +406,7 @@ Also warns when actuate.config.json sets a secret config field (secret() in the 
       examples: [`actuate ${decision} run_0190f3c2a1b2... --local`, `actuate ${decision} run_0190f3c2a1b2... --step manager-ok --note "${decision === "approve" ? "ok, refund it" : "not this one"}"`],
       async run({ args, values, cwd, out }) {
         const runId = args[0];
-        if (!runId) throw new CliError(`Which run? actuate ${decision} <runId>  (actuate logs${values.local ? " --local" : ""} --status WAITING lists them)`, 2);
+        if (!runId) throw new CliError(`Which run? ${CLI} ${decision} <runId>  (${CLI} logs${values.local ? " --local" : ""} --status WAITING lists them)`, 2);
         const t = target(values, cwd);
         const step = await waitingStep(t, runId, "WAITING_APPROVAL", str(values, "step"));
         const note = str(values, "note");
@@ -425,7 +429,7 @@ Also warns when actuate.config.json sets a secret config field (secret() in the 
     examples: [`actuate answer run_0190f3c2a1b2... "Tell them it ships Monday" --local`],
     async run({ args, values, cwd, out }) {
       const [runId, text] = args;
-      if (!runId || text === undefined) throw new CliError('Usage: actuate answer <runId> "<text>"', 2);
+      if (!runId || text === undefined) throw new CliError(`Usage: ${CLI} answer <runId> "<text>"`, 2);
       const t = target(values, cwd);
       const step = await waitingStep(t, runId, "WAITING_INPUT", str(values, "step"));
       const res = await call<{ ok: boolean; reason?: string }>(t, `/runs/${encodeURIComponent(runId)}/inputs/${encodeURIComponent(step)}`, {
@@ -446,7 +450,7 @@ Also warns when actuate.config.json sets a secret config field (secret() in the 
     examples: ["actuate cancel run_0190f3c2a1b2... --local"],
     async run({ args, values, cwd, out }) {
       const runId = args[0];
-      if (!runId) throw new CliError("Which run? actuate cancel <runId>", 2);
+      if (!runId) throw new CliError(`Which run? ${CLI} cancel <runId>`, 2);
       const t = target(values, cwd);
       const res = await call<{ cancelled: boolean }>(t, `/runs/${encodeURIComponent(runId)}/cancel`, { method: "POST" });
       if (values.json) out(JSON.stringify(res, null, 2));
@@ -541,7 +545,7 @@ const GROUPS: Array<[string, string[]]> = [
 ];
 
 export function mainHelp(): string {
-  const lines = ["actuate: durable TypeScript actuators with SQLite, served over MCP when deployed to Actuate", "", "Usage: actuate <command> [options]"];
+  const lines = ["actuate: durable TypeScript actuators with SQLite, served over MCP when deployed to Actuate", "", `Usage: ${CLI} <command> [options]`];
   for (const [title, names] of GROUPS) {
     lines.push("", title);
     for (const n of names) {
@@ -551,8 +555,9 @@ export function mainHelp(): string {
   }
   lines.push(
     "",
-    "Run `actuate <command> --help` for its options and examples. [file] defaults to actuator.ts.",
-    "A typical loop: actuate check && actuate test, then actuate dev, then actuate deploy --dry-run && actuate deploy.",
+    `In a project, type it as \`${CLI} <command>\`: @actuate/cli is a dependency of the project, so a bare \`actuate\` is not on your PATH.`,
+    `Run \`${CLI} <command> --help\` for its options and examples. [file] defaults to actuator.ts.`,
+    `A typical loop: ${CLI} check && ${CLI} test, then ${CLI} dev, then ${CLI} deploy --dry-run && ${CLI} deploy.`,
     "Exit codes: 0 success, 1 failure (errors found, tests failed, deploy refused, run FAILED), 2 wrong usage.",
     `Docs: ${DOCS}`,
   );
@@ -560,14 +565,14 @@ export function mainHelp(): string {
 }
 
 export function commandHelp(c: Command): string {
-  const lines = [`Usage: ${c.usage}`, "", c.summary + "."];
+  const lines = [`Usage: ${runnable(c.usage)}`, "", c.summary + "."];
   if (c.description) lines.push("", c.description);
   const opts = Object.entries({ ...c.options, help: { type: "boolean", short: "h", help: "Show this help" } as OptionSpec });
   lines.push("", "Options");
   const labels = opts.map(([name, o]) => `${o.short ? `-${o.short}, ` : "    "}--${name}${o.arg ? ` ${o.arg}` : ""}`);
   const width = Math.max(...labels.map((l) => l.length));
   opts.forEach(([, o], i) => lines.push(`  ${labels[i]!.padEnd(width)}  ${o.help}`));
-  if (c.examples?.length) lines.push("", "Examples", ...c.examples.map((e) => `  ${e}`));
+  if (c.examples?.length) lines.push("", "Examples", ...c.examples.map((e) => `  ${runnable(e)}`));
   lines.push("", `Docs: ${DOCS}#actuate-${c.name}`);
   return lines.join("\n");
 }
@@ -613,7 +618,7 @@ export async function main(argv: string[], io: { out?: (line: string) => void; e
   const command = COMMANDS.find((c) => c.name === first);
   if (!command) {
     const guess = suggest(first);
-    err(`✗ Unknown command "${first}".${guess ? ` Did you mean \`actuate ${guess}\`?` : ""} Run \`actuate --help\` for the list.`);
+    err(`✗ Unknown command "${first}".${guess ? ` Did you mean \`${CLI} ${guess}\`?` : ""} Run \`${CLI} --help\` for the list.`);
     return 2;
   }
   let parsed: { values: Values; positionals: string[] };
@@ -625,7 +630,7 @@ export async function main(argv: string[], io: { out?: (line: string) => void; e
       options: { ...Object.fromEntries(Object.entries(command.options).map(([k, o]) => [k, { type: o.type, ...(o.short ? { short: o.short } : {}) }])), help: { type: "boolean", short: "h" } },
     }) as { values: Values; positionals: string[] };
   } catch (e) {
-    err(`✗ ${(e as Error).message.replace(/\. To specify a positional argument.*$/s, ".")}\n  Run \`actuate ${command.name} --help\` for its options.`);
+    err(`✗ ${(e as Error).message.replace(/\. To specify a positional argument.*$/s, ".")}\n  Run \`${CLI} ${command.name} --help\` for its options.`);
     return 2;
   }
   if (parsed.values.help) {
