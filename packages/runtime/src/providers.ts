@@ -90,6 +90,7 @@ export function fakePayment(baseUrl = "http://localhost:8787", log: (line: strin
     async createBill(request: CreateBillRequest): Promise<Bill> {
       const earlier = request.idempotencyKey ? bills.get(billKeys.get(request.idempotencyKey) ?? "") : undefined;
       if (earlier) return earlier;
+      if (!request.currency) throw new Error('createBill needs a currency, such as "USD" or "MYR"'); // as every real provider does
       const id = `dev-bill-${bills.size + 1}`;
       if (request.idempotencyKey) billKeys.set(request.idempotencyKey, id);
       const bill: Bill = {
@@ -97,7 +98,7 @@ export function fakePayment(baseUrl = "http://localhost:8787", log: (line: strin
         url: `${baseUrl}/events/payment.${encodeURIComponent(request.referenceId)}`,
         status: "pending",
         amount: request.amount,
-        currency: request.currency ?? "MYR",
+        currency: request.currency,
         referenceId: request.referenceId,
       };
       bills.set(id, bill);

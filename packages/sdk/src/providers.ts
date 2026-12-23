@@ -173,10 +173,10 @@ export interface PaymentProvider {
 }
 
 export interface CreateBillRequest {
-  /** Amount in major units, e.g. 50 for RM 50.00. */
+  /** Amount in major units, e.g. 50 for RM 50.00 or US$50.00. */
   amount: number;
-  /** ISO 4217 code. Defaults to "MYR". */
-  currency?: string;
+  /** ISO 4217 code, e.g. "USD" or "MYR". Billplz and ToyyibPay take only "MYR". */
+  currency: string;
   /** Your own reference. The payment webhook carries it back as event `payment.<referenceId>`. */
   referenceId: string;
   description?: string;

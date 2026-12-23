@@ -29,7 +29,7 @@ describe("stripe", () => {
   it("sends each call's key as the Idempotency-Key header: createBill and refund, not the GET", async () => {
     const { fetch, calls } = mockFetch(json(session), json(session), json({ id: "re_1", status: "succeeded" }));
     const p = stripe.create(creds, context(fetch));
-    await p.createBill({ amount: 50, referenceId: "r", idempotencyKey: `${stepKey}:createBill:0` });
+    await p.createBill({ amount: 50, currency: "MYR", referenceId: "r", idempotencyKey: `${stepKey}:createBill:0` });
     await p.refund!({ billId: "cs_1", idempotencyKey: `${stepKey}:refund:0` });
     expect(calls.map((c) => [c.method, c.headers["idempotency-key"]])).toEqual([
       ["POST", `${stepKey}:createBill:0`],
@@ -42,8 +42,8 @@ describe("stripe", () => {
     const { fetch, calls } = mockFetch(json(session));
     const p = stripe.create(creds, context(fetch));
     const base = `run_x:${"s".repeat(250)}:createBill:`;
-    await p.createBill({ amount: 50, referenceId: "r", idempotencyKey: `${base}0` });
-    await p.createBill({ amount: 50, referenceId: "r", idempotencyKey: `${base}1` });
+    await p.createBill({ amount: 50, currency: "MYR", referenceId: "r", idempotencyKey: `${base}0` });
+    await p.createBill({ amount: 50, currency: "MYR", referenceId: "r", idempotencyKey: `${base}1` });
     const [a, b] = calls.map((c) => c.headers["idempotency-key"]!);
     expect(a!.length).toBeLessThanOrEqual(255);
     expect(a).not.toBe(b);
@@ -117,7 +117,7 @@ describe("providers without an idempotency API", () => {
       json([{ BillCode: "abc" }]),
     );
     const ctx = context(fetch);
-    const request = { amount: 1, referenceId: "r", customer: { email: "a@b.co" }, idempotencyKey: `${stepKey}:createBill:0` };
+    const request = { amount: 1, currency: "MYR", referenceId: "r", customer: { email: "a@b.co" }, idempotencyKey: `${stepKey}:createBill:0` };
     await billplz.create(billplz.parseCredentials({ apiKey: "k", collectionId: "c", xSignatureKey: "x" }), ctx).createBill(request);
     await chip.create(chip.parseCredentials({ brandId: "00000000-0000-0000-0000-000000000000", secretKey: "s", publicKey: "-----BEGIN PUBLIC KEY-----\nAA\n-----END PUBLIC KEY-----" }), ctx).createBill(request);
     await toyyibpay.create(toyyibpay.parseCredentials({ userSecretKey: "k", categoryCode: "c" }), ctx).createBill(request);

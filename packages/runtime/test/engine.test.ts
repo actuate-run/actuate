@@ -460,7 +460,7 @@ describe("blueprint example: deposit booking", () => {
         return ctx.runId;
       });
       const payUrl = await ctx.step.do("send-link", async () => {
-        const bill = await ctx.payment.createBill({ amount: config.depositAmountRM, referenceId: bookingId });
+        const bill = await ctx.payment.createBill({ amount: config.depositAmountRM, currency: "MYR", referenceId: bookingId });
         await ctx.messaging.send(input.phone, `Hi ${input.customerName}, confirm with a RM${config.depositAmountRM} deposit: ${bill.url}`);
         return bill.url;
       });
@@ -899,7 +899,7 @@ describe("default idempotency keys for provider calls", () => {
       capabilities: ["messaging", "payment"],
       async run(ctx) {
         await ctx.step.do("pay", async ({ idempotencyKey }) => {
-          await ctx.payment.createBill({ amount: 5, referenceId: "r" });
+          await ctx.payment.createBill({ amount: 5, currency: "MYR", referenceId: "r" });
           await ctx.messaging.send("a", "one", options);
           await ctx.messaging.send("b", "two");
           await ctx.payment.refund!({ billId: "b1" });

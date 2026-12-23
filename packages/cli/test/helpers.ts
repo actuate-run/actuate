@@ -73,7 +73,7 @@ export default defineActuator({
   input: z.object({ name: z.string().min(1) }),
   capabilities: ["payment", "messaging"],
   async run(ctx, input) {
-    return ctx.step.do("bill", () => ctx.payment.createBill({ amount: 10, referenceId: input.name }));
+    return ctx.step.do("bill", () => ctx.payment.createBill({ amount: 10, currency: "MYR", referenceId: input.name }));
   },
 });
 `,

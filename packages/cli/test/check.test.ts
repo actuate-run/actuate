@@ -27,6 +27,15 @@ describe("replay-safety linter", () => {
     expect(all(`for (const i of input.items) await ctx.step.do(\`a-\${i}\`, () => i);`)).toEqual([]);
   });
 
+  it("refuses a bill without a currency, wherever it is made", () => {
+    const bill = (request: string) => rules(wrap(`await ctx.step.do("b", () => ctx.payment.createBill(${request}));`));
+    expect(bill(`{ amount: 5, referenceId: "r" }`)).toEqual(["error:bill-needs-currency"]);
+    expect(rules(wrap(`await ctx.payment.createBill({ amount: 5, referenceId: "r" });`))).toEqual(["error:bill-needs-currency", "error:no-provider-outside-step"]);
+    for (const ok of [`{ amount: 5, currency: "USD", referenceId: "r" }`, `{ amount: 5, currency, referenceId: "r" }`, `{ "currency": "USD", amount: 5, referenceId: "r" }`, `{ ...bill, amount: 5 }`, `request`]) {
+      expect(bill(ok), ok).toEqual([]);
+    }
+  });
+
   it("passes the hello starter", () => {
     expect(checkSource("actuator.ts", HELLO_ACTUATOR)).toEqual([]);
   });
@@ -36,7 +45,7 @@ describe("replay-safety linter", () => {
       rules(
         wrap(`
       await ctx.step.do("a", async () => { await fetch("https://x"); return Date.now(); });
-      await ctx.step.do("b", { retries: 2 }, () => ctx.payment.createBill({ amount: 1, referenceId: "r" }));
+      await ctx.step.do("b", { retries: 2 }, () => ctx.payment.createBill({ amount: 1, currency: "MYR", referenceId: "r" }));
       await ctx.step.do("c", () => ctx.db.query("INSERT INTO t VALUES (1)"));`),
       ),
     ).toEqual([]);
@@ -70,7 +79,7 @@ describe("replay-safety linter", () => {
       rules(
         wrap(
           `await c.db.query("UPDATE t SET x = 1"); await c.db.sql\`DELETE FROM t WHERE id = \${1}\`; await c.db.query("SELECT 1");
-           await c.payment.createBill({ amount: 1, referenceId: "x" });`,
+           await c.payment.createBill({ amount: 1, currency: "MYR", referenceId: "x" });`,
           false,
         ),
       ),

@@ -20,7 +20,7 @@ describe("billplz createBill", () => {
   it("posts a bill with Basic auth and amount in sen", async () => {
     const { fetch, calls } = mockFetch(json(apiBill));
     const bill = await billplz.create(creds, context(fetch)).createBill({
-      amount: 50,
+      amount: 50, currency: "MYR",
       referenceId: "order-7",
       description: "Deposit",
       customer: { name: "Ali", email: "ali@example.com", phone: "+60 12 345 6789" },
@@ -46,14 +46,14 @@ describe("billplz createBill", () => {
 
   it("uses the sandbox base URL", async () => {
     const { fetch, calls } = mockFetch(json(apiBill));
-    await billplz.create({ ...creds, sandbox: true }, context(fetch)).createBill({ amount: 1, referenceId: "r", customer: { email: "a@b.co" } });
+    await billplz.create({ ...creds, sandbox: true }, context(fetch)).createBill({ amount: 1, currency: "MYR", referenceId: "r", customer: { email: "a@b.co" } });
     expect(calls[0]!.url).toBe("https://www.billplz-sandbox.com/api/v3/bills");
   });
 
   it("requires email or mobile, and MYR", async () => {
     const { fetch, calls } = mockFetch(json(apiBill));
     const client = billplz.create(creds, context(fetch));
-    await expect(client.createBill({ amount: 1, referenceId: "r" })).rejects.toThrow(/customer.email or customer.phone/);
+    await expect(client.createBill({ amount: 1, currency: "MYR", referenceId: "r" })).rejects.toThrow(/customer.email or customer.phone/);
     await expect(client.createBill({ amount: 1, currency: "SGD", referenceId: "r", customer: { email: "a@b.co" } })).rejects.toThrow(/only supports MYR/);
     expect(calls).toHaveLength(0);
   });
@@ -61,7 +61,7 @@ describe("billplz createBill", () => {
   it("surfaces API errors", async () => {
     const { fetch } = mockFetch(json({ error: { type: "Unauthorized", message: ["Invalid access token"] } }, 401));
     // Billplz error messages may be arrays; fall back to the status text but never throw something unreadable.
-    const err = await failure(billplz.create(creds, context(fetch)).createBill({ amount: 1, referenceId: "r", customer: { email: "a@b.co" } }));
+    const err = await failure(billplz.create(creds, context(fetch)).createBill({ amount: 1, currency: "MYR", referenceId: "r", customer: { email: "a@b.co" } }));
     expect(err.message).toMatch(/^Billplz API error \(HTTP 401\)/);
     expect(err.message).toContain("Invalid access token");
   });

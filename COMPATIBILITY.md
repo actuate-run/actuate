@@ -9,11 +9,11 @@ The five packages (`@actuate/sdk`, `@actuate/runtime`, `@actuate/cli`, `@actuate
 | Surface | Covers |
 | --- | --- |
 | **The actuator contract**, `@actuate/sdk` | `defineActuator` and its fields; `ctx` (`step`, `db`, `log`, `trigger`, `notifyOwner`, the `messaging`, `payment` and `http` clients); `secret`; durations; the error classes; every exported name (held by a test, `packages/sdk/test/api-surface.test.ts`) |
-| **Run semantics** | What a step, a sleep and a wait do on replay; what a wait resolves to; how idempotency keys are derived and matched. See [Behaviour you can rely on](#behaviour-you-can-rely-on) |
+| **Run semantics** | What a step, a sleep and a wait do on replay; what a wait resolves to; how idempotency keys are derived and matched (except the `:retry<n>` ending, below). See [Behaviour you can rely on](#behaviour-you-can-rely-on) |
 | **The journal** | A runtime opens and upgrades databases written by earlier versions. See [The journal](#the-journal) |
 | **The runtime HTTP API**, `createRuntime` from `@actuate/runtime/worker` | Routes, request and response fields, status codes, and `createRuntime`'s options. `POST /mcp` follows the MCP versions it lists; support for an old one may end in a minor release, once the clients that need it are gone |
 | **The CLI** | Command names, flags, exit codes and `--json` output; `@actuate/cli/testing` |
-| **Hosted platform** | The platform API (`api.actuate.run/v1`), the run and MCP endpoints, and the error codes in tool errors |
+| **Hosted platform** | An actuator's own addresses (`run.actuate.run/a/<id>/…`: run, MCP, webhook, events, approval links) and the account-wide MCP endpoint; the error codes in tool errors; and these platform API routes under `api.actuate.run/v1`: starting, listing, reading, cancelling and retrying runs, deciding approvals and answering inputs, deploying, listing versions and rolling back |
 
 Stable does not mean frozen. These are additions, not breaking changes, and can arrive in any minor release:
 
@@ -31,6 +31,10 @@ Stable does not mean frozen. These are additions, not breaking changes, and can 
 | **The host API**: everything `@actuate/runtime` exports from its root entry (`RunManager`, `executePass`, `Journal`, the SQL, secrets and button helpers) | It is what `actuate dev`, the test harness and the hosted platform are built on. You may build your own host on it, but pin an exact version: it can change in a minor release, with a changelog entry |
 | **The adapter contract**: `@actuate/providers`' `ProviderDefinition`, registry and helpers | The same. Using the adapters through `ctx` is stable; writing your own adapter against the contract is not yet |
 | **The journal's tables** (`_actuate_*`) | Read runs through the HTTP API or the CLI, not with SQL. The tables change shape between versions; the runtime upgrades them |
+| **The rest of the platform API**: tokens, agents, alerts, providers, configuration, proposed deploys, tables, billing, and any route the docs don't describe | It serves the dashboard and changes with it. A change to a documented route gets a changelog entry |
+| **The ending `:retry<n>`** that the hosted platform adds to a derived idempotency key when you retry a failed run | How an owner's retry treats a provider call may get safer. A key you pass yourself is always sent as it is |
+| **Older ways in**: the legacy HTTP+SSE MCP transport, and `?secret=` in a webhook URL (hosted or self-hosted) | Both are deprecated already. Either may end in a minor release, with a changelog entry |
+| **Plans**: prices, limits and what each includes | A limit of a paid plan you are on is never lowered with less than 30 days' notice by email. The [terms](https://actuate.run/terms/) say how prices change |
 | Anything marked `@experimental` or `@internal` in its documentation comment | |
 
 ## Zod

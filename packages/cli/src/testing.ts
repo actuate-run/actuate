@@ -334,7 +334,7 @@ export class ActuatorTest<A extends Actuator = Actuator> {
       provider: "test",
       status: "paid",
       referenceId,
-      ...(bill ? { billId: bill.id, amount: bill.amount, currency: bill.currency ?? "MYR" } : {}),
+      ...(bill ? { billId: bill.id, amount: bill.amount, currency: bill.currency } : {}),
       ...payment,
     };
     if (bill) this.paidStatus.set(bill.id, event.status);
@@ -459,6 +459,7 @@ export class ActuatorTest<A extends Actuator = Actuator> {
         createBill: async (request) => {
           const known = request.idempotencyKey ? this.billKeys.get(request.idempotencyKey) : undefined;
           if (known) return this.bill(known)!;
+          if (!request.currency) throw new Error('createBill needs a currency, such as "USD" or "MYR"'); // as every real provider does
           const id = `bill-${this.bills.length + 1}`;
           this.bills.push({ ...request, id });
           if (request.idempotencyKey) this.billKeys.set(request.idempotencyKey, id);
@@ -511,7 +512,7 @@ export class ActuatorTest<A extends Actuator = Actuator> {
       url: `https://pay.test/${encodeURIComponent(b.referenceId)}`,
       status: this.paidStatus.get(id) ?? "pending",
       amount: b.amount,
-      currency: b.currency ?? "MYR",
+      currency: b.currency,
       referenceId: b.referenceId,
     };
   }

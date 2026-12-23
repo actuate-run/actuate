@@ -14,7 +14,7 @@ export default defineActuator({
     if (input.mode === "big") return (await ctx.step.do("big", () => "x".repeat(1_100_000))).length;
     if (input.mode === "sleep") await ctx.step.sleep("long", "30 days");
     if (input.mode === "send") return (await ctx.step.do("send", () => ctx.messaging.send("someone", "hi"))).channel;
-    if (input.mode === "bill") return (await ctx.step.do("bill", () => ctx.payment.createBill({ amount: 5, referenceId: ctx.runId }))).url;
+    if (input.mode === "bill") return (await ctx.step.do("bill", () => ctx.payment.createBill({ amount: 5, currency: "MYR", referenceId: ctx.runId }))).url;
     if (input.mode === "notify") return ctx.step.do("tell", () => ctx.notifyOwner(`Run ${ctx.runId} with ${config.apiKey}`, { subject: "From dev" }));
     if (input.mode === "show-owner") return (await ctx.step.waitForApproval("ok", { message: "Ship this?", notify: "owner", showInput: "notify" }))?.approved ?? null;
     if (input.mode === "ask-owner") return (await ctx.step.waitForApproval("ok", { message: `Ship it? (${config.apiKey})`, notify: "owner" }))?.approved ?? null;

@@ -36,6 +36,15 @@ describe("platform deploy checks", () => {
     expect(check({ ...base, config: z.object({ key: secret(z.string()), on: z.boolean().default(true) }) } as never)).toEqual([]);
   });
 
+  it("warns when the input is a choice between shapes, which some MCP clients refuse", () => {
+    const a = z.object({ kind: z.literal("a") });
+    const b = z.object({ kind: z.literal("b") });
+    for (const input of [z.union([a, b]), z.discriminatedUnion("kind", [a, b])]) {
+      expect(check({ ...base, input } as never)).toEqual([expect.stringMatching(/^warning:input-union:.*one z\.object with optional fields/)]);
+    }
+    expect(check({ ...base, input: z.object({ what: z.union([a, b]) }) } as never)).toEqual([]);
+  });
+
   it("passes a plain actuator on every plan", () => {
     for (const plan of Object.values(PLANS)) expect(check(base, { plan })).toEqual([]);
   });

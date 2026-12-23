@@ -66,7 +66,7 @@ describe("chip createBill", () => {
   it("creates a purchase", async () => {
     const { fetch, calls } = mockFetch(json(purchase, 201));
     const bill = await chip.create(creds, context(fetch)).createBill({
-      amount: 50,
+      amount: 50, currency: "MYR",
       referenceId: "order-7",
       description: "Deposit",
       customer: { email: "ali@example.com", name: "Ali" },
@@ -90,12 +90,12 @@ describe("chip createBill", () => {
 
   it("requires a customer email", async () => {
     const { fetch } = mockFetch(json(purchase));
-    await expect(chip.create(creds, context(fetch)).createBill({ amount: 1, referenceId: "r" })).rejects.toThrow(/customer.email/);
+    await expect(chip.create(creds, context(fetch)).createBill({ amount: 1, currency: "MYR", referenceId: "r" })).rejects.toThrow(/customer.email/);
   });
 
   it("surfaces field errors", async () => {
     const { fetch } = mockFetch(json({ brand_id: [{ message: "Object with id=x does not exist.", code: "does_not_exist" }] }, 400));
-    await expect(chip.create(creds, context(fetch)).createBill({ amount: 1, referenceId: "r", customer: { email: "a@b.co" } })).rejects.toThrow(
+    await expect(chip.create(creds, context(fetch)).createBill({ amount: 1, currency: "MYR", referenceId: "r", customer: { email: "a@b.co" } })).rejects.toThrow(
       "CHIP API error (HTTP 400): brand_id: Object with id=x does not exist.",
     );
   });

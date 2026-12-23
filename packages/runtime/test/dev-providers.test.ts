@@ -15,13 +15,14 @@ describe("consoleOwnerNotifier (actuate dev)", () => {
 describe("fakePayment (actuate dev)", () => {
   it("creates bills paid through the local events route", async () => {
     const pay = fakePayment("http://localhost:9999", () => {});
-    const bill = await pay.createBill({ amount: 50, referenceId: "run_1" });
+    const bill = await pay.createBill({ amount: 50, currency: "MYR", referenceId: "run_1" });
     expect(bill.url).toBe("http://localhost:9999/events/payment.run_1");
     expect(await pay.getBill(bill.id)).toEqual(bill);
+    await expect(pay.createBill({ amount: 50, referenceId: "r" } as never)).rejects.toThrow('createBill needs a currency, such as "USD" or "MYR"');
     // Like Stripe: a retried step's createBill (same key) gets the same bill; another key, a new one.
-    const keyed = await pay.createBill({ amount: 50, referenceId: "run_2", idempotencyKey: "run_2:bill:createBill:0" });
-    expect(await pay.createBill({ amount: 50, referenceId: "run_2", idempotencyKey: "run_2:bill:createBill:0" })).toEqual(keyed);
-    expect((await pay.createBill({ amount: 50, referenceId: "run_2", idempotencyKey: "run_2:bill:createBill:1" })).id).not.toBe(keyed.id);
+    const keyed = await pay.createBill({ amount: 50, currency: "MYR", referenceId: "run_2", idempotencyKey: "run_2:bill:createBill:0" });
+    expect(await pay.createBill({ amount: 50, currency: "MYR", referenceId: "run_2", idempotencyKey: "run_2:bill:createBill:0" })).toEqual(keyed);
+    expect((await pay.createBill({ amount: 50, currency: "MYR", referenceId: "run_2", idempotencyKey: "run_2:bill:createBill:1" })).id).not.toBe(keyed.id);
   });
 
   it("refunds, so refund templates run locally without a real provider", async () => {

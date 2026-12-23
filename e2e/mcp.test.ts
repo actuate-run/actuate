@@ -79,7 +79,7 @@ describe("official clients", () => {
       expect(waiting.isError).toBeFalsy();
       const receipt = tail(waiting);
       expect(receipt).toMatchObject({ status: "WAITING", waitingFor: "approval", step: "ok" });
-      expect(text(waiting)).toContain("an agent cannot approve it");
+      expect(text(waiting)).toContain("never approve it yourself");
       expect(await run(booking.base, receipt.runId)).toMatchObject({ trigger: { kind: "mcp" }, status: "WAITING" });
 
       // The agent's token still can't let its own run through.

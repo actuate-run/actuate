@@ -56,6 +56,7 @@ export const PLATFORM_RULES: ReadonlyArray<{ rule: string; checks: string; needs
   { rule: "name", checks: "the name is lowercase letters, digits and underscores (at most 64), not starting with actuate_" },
   { rule: "cron", checks: "cron syntax, how many schedules, and how often they fire (alone and together)", needs: "plan" },
   { rule: "cron-input", checks: "the input schema accepts {}, the input every cron run gets; with idempotencyKey it can't, and cron runs never use the key (warning)" },
+  { rule: "input-union", checks: "the input schema is an object, not a choice between objects, which some MCP clients refuse (warning)" },
   { rule: "idempotency-key", checks: "every idempotencyKey field is a required, top-level string, number, integer or boolean input field" },
   { rule: "http-allow", checks: "http.allow: at most 20 hostnames, no IP addresses, no actuate.run, no wildcard over a shared zone" },
   { rule: "input-regex", checks: "no regex in the input schema with nested quantifiers such as (a+)+" },
@@ -67,6 +68,11 @@ export const PLATFORM_RULES: ReadonlyArray<{ rule: string; checks: string; needs
   { rule: "actuator-limit", checks: "a new actuator fits the plan's actuator count", needs: "login" },
   { rule: "deploy-budget", checks: "deploy attempts left this month", needs: "login" },
 ];
+
+function isUnion(schema: unknown): boolean {
+  const s = (schema ?? {}) as Record<string, unknown>;
+  return !s.properties && (Array.isArray(s.anyOf) || Array.isArray(s.oneOf));
+}
 
 export function platformChecks(input: PlatformCheckInput): PlatformIssue[] {
   const issues: PlatformIssue[] = [];
@@ -107,6 +113,9 @@ export function platformChecks(input: PlatformCheckInput): PlatformIssue[] {
     warn("cron-input", "Every cron run starts with the input {}, which the input schema rejects (the idempotencyKey fields are required), so every firing fails. Cron runs never use idempotencyKey: move the schedule to an actuator of its own.");
   } else if (cronRejects) {
     warn("cron-input", "Every cron run starts with the input {}, which the input schema rejects, so every firing fails. Make the fields optional or give them defaults.");
+  }
+  if (isUnion(m.inputSchema)) {
+    warn("input-union", "The input schema is a choice between shapes (z.union or z.discriminatedUnion), so the MCP tool has no properties of its own, and some clients refuse it. Use one z.object with optional fields, or an actuator for each shape.");
   }
   for (const problem of idempotencyKeyProblems(m.inputSchema, m.idempotencyKey)) error("idempotency-key", problem);
 

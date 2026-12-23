@@ -12,7 +12,7 @@ describe("toyyibpay createBill", () => {
   it("posts a form with amount in sen and the webhook callback", async () => {
     const { fetch, calls } = mockFetch(json([{ BillCode: "gcbhict9" }]));
     const bill = await toyyibpay.create(creds, context(fetch)).createBill({
-      amount: 50,
+      amount: 50, currency: "MYR",
       referenceId: "order-7",
       description: "Deposit: table #4 (Sat)",
       customer: { name: "Ali", email: "ali@example.com", phone: "+60 12-345 6789" },
@@ -43,7 +43,7 @@ describe("toyyibpay createBill", () => {
 
   it("uses the dev base URL in sandbox mode", async () => {
     const { fetch, calls } = mockFetch(json([{ BillCode: "abc" }]));
-    const bill = await toyyibpay.create(sandbox, context(fetch)).createBill({ amount: 1, referenceId: "r" });
+    const bill = await toyyibpay.create(sandbox, context(fetch)).createBill({ amount: 1, currency: "MYR", referenceId: "r" });
     expect(calls[0]!.url).toBe("https://dev.toyyibpay.com/index.php/api/createBill");
     expect(bill.url).toBe("https://dev.toyyibpay.com/abc");
   });
@@ -52,17 +52,17 @@ describe("toyyibpay createBill", () => {
     const { fetch, calls } = mockFetch(json([]));
     const client = toyyibpay.create(creds, context(fetch));
     await expect(client.createBill({ amount: 5, currency: "USD", referenceId: "r" })).rejects.toThrow(/only supports MYR/);
-    await expect(client.createBill({ amount: 0.5, referenceId: "r" })).rejects.toThrow(/at least RM 1.00/);
+    await expect(client.createBill({ amount: 0.5, currency: "MYR", referenceId: "r" })).rejects.toThrow(/at least RM 1.00/);
     expect(calls).toHaveLength(0);
   });
 
   it("surfaces 200-status error bodies", async () => {
     const a = mockFetch(text("[KEY-DID-NOT-EXIST]"));
-    await expect(toyyibpay.create(creds, context(a.fetch)).createBill({ amount: 5, referenceId: "r" })).rejects.toThrow(
+    await expect(toyyibpay.create(creds, context(a.fetch)).createBill({ amount: 5, currency: "MYR", referenceId: "r" })).rejects.toThrow(
       "ToyyibPay API error (HTTP 200): [KEY-DID-NOT-EXIST]",
     );
     const b = mockFetch(json({ status: "error", msg: "billName parameter is empty" }));
-    await expect(toyyibpay.create(creds, context(b.fetch)).createBill({ amount: 5, referenceId: "r" })).rejects.toThrow(/billName parameter is empty/);
+    await expect(toyyibpay.create(creds, context(b.fetch)).createBill({ amount: 5, currency: "MYR", referenceId: "r" })).rejects.toThrow(/billName parameter is empty/);
   });
 
   it("validates credentials", () => {

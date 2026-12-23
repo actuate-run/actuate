@@ -132,8 +132,10 @@ export function fromMinor(minor: number, currency: string): number {
   return minor / minorUnitFactor(currency);
 }
 
+/** No default: guessing would charge the right number in the wrong money. `undefined` reaches here from untyped code and older bundles. */
 export function normaliseCurrency(currency: string | undefined): string {
-  const c = (currency ?? "MYR").trim().toUpperCase();
+  if (typeof currency !== "string" || !currency.trim()) throw new Error('createBill needs a currency, such as "USD" or "MYR"');
+  const c = currency.trim().toUpperCase();
   if (!/^[A-Z]{3}$/.test(c)) throw new Error(`currency must be a 3-letter ISO 4217 code, got "${currency}"`);
   return c;
 }

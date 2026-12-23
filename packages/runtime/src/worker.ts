@@ -38,7 +38,7 @@ export interface RuntimeEnv {
    * so the agent a run is gated against can't let itself through.
    */
   ACTUATE_RUN_TOKEN?: string;
-  /** Secret for POST /webhook: sent as `x-actuate-secret` or `?secret=`, or used to sign the body (`X-Hub-Signature-256`). */
+  /** Secret for POST /webhook: sent as `x-actuate-secret`, or used to sign the body (`X-Hub-Signature-256`). `?secret=` still works but is deprecated. */
   ACTUATE_WEBHOOK_SECRET?: string;
   /** HMAC secret for approval links. Generated and stored on first use if unset. */
   ACTUATE_APPROVAL_SECRET?: string;

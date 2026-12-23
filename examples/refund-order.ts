@@ -15,7 +15,7 @@ export default defineActuator({
       });
       if (!decision?.approved) return { status: "DECLINED", note: decision?.note ?? "timed out" };
     }
-    // A step runs once. If the agent retries, it gets this result back, not a second refund.
+    // A finished step never runs again: if the agent retries, it gets this result back, not a second refund.
     const refund = await ctx.step.do("refund", ({ idempotencyKey }) =>
       ctx.payment.refund({ billId: input.billId, amount: input.amount, idempotencyKey }),
     );

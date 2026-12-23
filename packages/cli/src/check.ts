@@ -19,6 +19,7 @@ const WRITE_SQL = /^\s*(INSERT|UPDATE|DELETE|REPLACE)\b/i;
  * Errors: `fetch`, provider calls (`ctx.payment.*` etc.), `Date.now()`,
  * `new Date()`, `Math.random()` and `crypto.randomUUID()` outside a step.
  * `ctx.db.commitWithStep()` and `ctx.notifyOwner()` outside a step.
+ * `ctx.payment.createBill({ ... })` without a `currency`, in a step or not: types aren't checked when bundling.
  * `ctx.step.do` started together with another step in a `Promise.all([...])` (a warning when it is
  * `Promise.all(items.map(...))`, which works for one item and fails for two).
  * Warnings: literal INSERT/UPDATE/DELETE through `ctx.db` outside a step, including
@@ -61,6 +62,10 @@ export function checkSource(fileName: string, source: string): Diagnostic[] {
               `Steps run one at a time, so ${ctxName}.step.do inside Promise.${chain[1]} fails when a second step starts. Await the steps one after another, or use Promise.${chain[1]} inside one step.`,
             );
           }
+        }
+
+        if (chain && chain[0] === ctxName && chain[1] === "payment" && chain[2] === "createBill" && chain.length === 3 && lacksProperty(node.arguments[0], "currency")) {
+          report(node, "error", "bill-needs-currency", `${ctxName}.payment.createBill() needs a currency, such as "USD" or "MYR". There is no default.`);
         }
 
         if (!inStep && chain) {
@@ -140,6 +145,12 @@ function stepCalls(root: ts.Node, ctxName: string): Set<string> {
   };
   visit(root);
   return found;
+}
+
+/** An object literal that surely has no such property: a spread might bring it, so that is let through. */
+function lacksProperty(arg: ts.Expression | undefined, name: string): boolean {
+  if (!arg || !ts.isObjectLiteralExpression(arg)) return false;
+  return arg.properties.every((p) => !ts.isSpreadAssignment(p) && !(p.name && (ts.isIdentifier(p.name) || ts.isStringLiteral(p.name)) && p.name.text === name));
 }
 
 /** A batch entry that writes: ctx.db.statement`INSERT ...`, or { sql: "UPDATE ..." }. */

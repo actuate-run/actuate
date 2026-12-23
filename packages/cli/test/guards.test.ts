@@ -120,7 +120,7 @@ describe("withPlatformGuards with a plan", () => {
       optionalCapabilities: ["llm"],
       async run(ctx) {
         const hasLlm = ctx.llm !== undefined;
-        await ctx.step.do("bill", () => ctx.payment.createBill({ amount: 5, referenceId: "r" }));
+        await ctx.step.do("bill", () => ctx.payment.createBill({ amount: 5, currency: "MYR", referenceId: "r" }));
         return hasLlm;
       },
     });

@@ -46,7 +46,7 @@ const IDEMPOTENCY_META_KEYS = ["run.actuate/idempotencyKey", "actuate/idempotenc
 const SERVER_INFO = { name: "actuate-runtime", title: "Actuate", version: "1.0.0" };
 const INSTRUCTIONS =
   "Each tool is a deterministic actuator: arguments are validated before any code runs. A tool that returns status WAITING is sleeping, or waiting for an event or a person: its receipt says which (waitingFor, step). " +
-  `Call ${RUN_STATUS_TOOL} with its runId for the result. An agent cannot approve or answer for a person. Don't repeat a call whose run is still going.`;
+  `Call ${RUN_STATUS_TOOL} with its runId for the result. Only a person may approve or answer: never do it for them, by any route. Don't repeat a call whose run is still going.`;
 
 type Id = string | number | null | undefined;
 
@@ -155,9 +155,9 @@ function doing(run: RunRecord, wait: { step: string; kind: WaitKind } | null): s
     case "event":
       return `waiting in ${step} for an event from outside (such as a payment, a reply or another system's callback)${until ? `, at most until ${until}` : ""}`;
     case "approval":
-      return `waiting for a person to approve ${step}. The approver decides through the link the actuator sent; an agent cannot approve it`;
+      return `waiting for a person to approve ${step}. The approver decides through the link the actuator sent. Tell them; never approve it yourself`;
     case "input":
-      return `waiting for a person to answer ${step}. They answer through the link the actuator sent; an agent cannot answer for them`;
+      return `waiting for a person to answer ${step}. They answer through the link the actuator sent. Tell them; never answer it yourself`;
     case "retry":
       return `waiting to retry ${step} after an error${until ? `; the next attempt is at ${until}` : ""}`;
     default:

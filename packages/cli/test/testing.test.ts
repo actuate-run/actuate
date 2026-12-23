@@ -112,8 +112,8 @@ describe("testActuator", () => {
       capabilities: ["payment"],
       async run(ctx) {
         return ctx.step.do("pay", async () => {
-          const a = await ctx.payment.createBill({ amount: 5, referenceId: "r", idempotencyKey: "k" });
-          const b = await ctx.payment.createBill({ amount: 5, referenceId: "r", idempotencyKey: "k" });
+          const a = await ctx.payment.createBill({ amount: 5, currency: "MYR", referenceId: "r", idempotencyKey: "k" });
+          const b = await ctx.payment.createBill({ amount: 5, currency: "MYR", referenceId: "r", idempotencyKey: "k" });
           const c = await ctx.payment.refund!({ billId: a.id, idempotencyKey: "rk" });
           const d = await ctx.payment.refund!({ billId: a.id, idempotencyKey: "rk" });
           return [a.id, b.id, c.id, d.id];
@@ -160,7 +160,7 @@ describe("testActuator", () => {
       input: z.object({}),
       capabilities: ["payment"],
       async run(ctx) {
-        const bill = await ctx.step.do("bill", () => ctx.payment.createBill({ amount: 50, referenceId: ctx.runId }));
+        const bill = await ctx.step.do("bill", () => ctx.payment.createBill({ amount: 50, currency: "MYR", referenceId: ctx.runId }));
         const paid = await ctx.step.waitForEvent<{ status: string; billId: string; amount: number }>("paid", { event: `payment.${ctx.runId}` });
         const shipped = await ctx.step.waitForEvent<{ by: string }>("shipped", { event: "shipped" });
         const note = await ctx.step.waitForInput("note", { prompt: "Note?" });

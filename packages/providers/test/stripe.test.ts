@@ -30,7 +30,7 @@ describe("stripe createBill", () => {
   it("creates a Checkout Session with form-encoded params", async () => {
     const { fetch, calls } = mockFetch(json(session));
     const bill = await stripe.create(creds, context(fetch)).createBill({
-      amount: 50,
+      amount: 50, currency: "MYR",
       referenceId: "order-7",
       description: "Deposit",
       customer: { email: "ali@example.com" },
@@ -75,13 +75,13 @@ describe("stripe createBill", () => {
 
   it("rejects invalid amounts before calling the API", async () => {
     const { fetch, calls } = mockFetch(json(session));
-    await expect(stripe.create(creds, context(fetch)).createBill({ amount: -1, referenceId: "r" })).rejects.toThrow(/positive number/);
+    await expect(stripe.create(creds, context(fetch)).createBill({ amount: -1, currency: "MYR", referenceId: "r" })).rejects.toThrow(/positive number/);
     expect(calls).toHaveLength(0);
   });
 
   it("surfaces Stripe errors", async () => {
     const { fetch } = mockFetch(json({ error: { type: "invalid_request_error", message: "Invalid API Key provided: sk_test_****123" } }, 401));
-    await expect(stripe.create(creds, context(fetch)).createBill({ amount: 1, referenceId: "r" })).rejects.toThrow(
+    await expect(stripe.create(creds, context(fetch)).createBill({ amount: 1, currency: "MYR", referenceId: "r" })).rejects.toThrow(
       "Stripe API error (HTTP 401): Invalid API Key provided: sk_test_****123",
     );
   });

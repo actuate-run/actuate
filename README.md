@@ -25,11 +25,19 @@
 **Actuate turns one TypeScript file into a tool your AI agent can call, over MCP or HTTP: on your machine, on your own Cloudflare account, or hosted.** The tool checks its input against a schema, never repeats a step that finished, sleeps for days at no cost, waits for payments, replies or a person's approval, and keeps its own SQLite database. Your messaging, payment and LLM keys stay out of the prompt.
 
 ```bash
-npm create actuate my-bot
+npm create actuate my-bot -- --template fix-record
 cd my-bot
 npm install
 npx actuate dev
 ```
+
+That one works with nothing to set up: it lets an agent change a made-up customer's record, once you say yes. In another terminal, give it to Claude Code:
+
+```bash
+claude mcp add --transport http fix_customer_record http://localhost:8787/mcp
+```
+
+Then ask: *"Customer 812 paid by bank transfer, move them to pro."* The link to approve appears in the `actuate dev` terminal. Leave out `-- --template fix-record` for a bare starter.
 
 Needs Node.js 22.13 or later. Run `npx actuate` inside the project folder, after `npm install`: the CLI is a dependency of the project, not a global command.
 
@@ -55,7 +63,7 @@ export default defineActuator({
       });
       if (!decision?.approved) return { status: "DECLINED", note: decision?.note ?? "timed out" };
     }
-    // A step runs once. If the agent retries, it gets this result back, not a second refund.
+    // A finished step never runs again: if the agent retries, it gets this result back, not a second refund.
     const refund = await ctx.step.do("refund", ({ idempotencyKey }) =>
       ctx.payment.refund({ billId: input.billId, amount: input.amount, idempotencyKey }),
     );
