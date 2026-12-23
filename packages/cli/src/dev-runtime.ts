@@ -8,6 +8,7 @@
  *
  * Bundled into workerd by `actuate dev`, so no Node imports.
  */
+import { mcpStartsRun } from "@actuate/runtime";
 import { createRuntime, type ActuatorObjectInstance, type Runtime, type RuntimeEnv, type RuntimeOptions } from "@actuate/runtime/worker";
 import type { Actuator } from "@actuate/sdk";
 import { planGuards, restrictMessagingKinds, withPlatformGuards } from "./guards.js";
@@ -131,7 +132,11 @@ export function createDevRuntime<E extends RuntimeEnv = RuntimeEnv>(actuator: Ac
     override async fetch(request: Request): Promise<Response> {
       const path = new URL(request.url).pathname.replace(/\/+$/, "") || "/";
       // Reads that answer a request (actuate logs, the table browser) aren't part of any run's cost.
-      const read = (request.method === "GET" || request.method === "HEAD") && !path.startsWith("/events/");
+      // Over MCP everything is a POST, so the message says which it is.
+      const read =
+        path === "/mcp"
+          ? !mcpStartsRun(await request.clone().json().catch(() => null))
+          : (request.method === "GET" || request.method === "HEAD") && !path.startsWith("/events/");
       if (read) usage.paused++;
       let response: Response;
       try {

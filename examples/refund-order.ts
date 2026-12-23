@@ -10,7 +10,7 @@ export default defineActuator({
       // The run pauses here (for hours if it must) until the manager taps a signed link.
       const decision = await ctx.step.waitForApproval("manager", {
         message: `Refund RM ${input.amount} for order ${input.orderId}?`,
-        notify: "@shop_manager",
+        notify: "owner", // you, by email; or a chat ID or email address for someone else
         timeout: "24 hours",
       });
       if (!decision?.approved) return { status: "DECLINED", note: decision?.note ?? "timed out" };

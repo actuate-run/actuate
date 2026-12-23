@@ -461,23 +461,27 @@ The rule in full: https://actuate.run/docs/reference/limits/#deploy-budget
   {
     name: "login",
     usage: "actuate login [--token <token>] [--api <url>]",
-    summary: "Save an API token for deploy, run and logs",
-    description: "Create a Full token in the dashboard (Settings → API tokens). The token is checked against the API and saved with mode 0600.",
+    summary: "Sign in, for deploy, run and logs",
+    description:
+      "Shows a code and opens the dashboard, where you allow it; this works over SSH and in containers too, because the page can be opened on any device. It makes a Full token named after this computer, which you can revoke in Settings → API tokens. With --token, or a token piped in, it uses that one instead. The token is checked against the API and saved with mode 0600.",
     options: {
-      token: { type: "string", arg: "<token>", help: "The token (otherwise you are asked for it)" },
+      token: { type: "string", arg: "<token>", help: "Use this Full token instead of signing in with the browser" },
       api: { type: "string", arg: "<url>", help: `API URL (default ${DEFAULT_API_URL})` },
     },
     examples: ["actuate login", "actuate login --token ak_..."],
     async run({ values, out }) {
       const { writeCredentials, fetchMe } = await import("./api.js");
-      let token = str(values, "token");
-      if (!token) {
+      const apiUrl = str(values, "api") ?? process.env.ACTUATE_API_URL ?? DEFAULT_API_URL;
+      const { browserLogin, pipedToken } = await import("./login.js");
+      let token = str(values, "token") || (await pipedToken()) || (await browserLogin(apiUrl, { out })) || undefined;
+      // An API without browser sign-in.
+      if (!token && process.stdin.isTTY) {
         const rl = createInterface({ input: process.stdin, output: process.stdout });
         token = (await rl.question("Paste an API token from https://app.actuate.run/settings/tokens (a full token): ")).trim();
         rl.close();
       }
       if (!token) throw new CliError("No token given.", 2);
-      const creds: Credentials = { apiUrl: str(values, "api") ?? DEFAULT_API_URL, token };
+      const creds: Credentials = { apiUrl, token };
       let who = "";
       try {
         const me = await fetchMe(creds);
@@ -545,7 +549,7 @@ const GROUPS: Array<[string, string[]]> = [
 ];
 
 export function mainHelp(): string {
-  const lines = ["actuate: durable TypeScript actuators with SQLite, served over MCP when deployed to Actuate", "", `Usage: ${CLI} <command> [options]`];
+  const lines = ["actuate: durable TypeScript actuators with SQLite, served to AI agents over MCP", "", `Usage: ${CLI} <command> [options]`];
   for (const [title, names] of GROUPS) {
     lines.push("", title);
     for (const n of names) {

@@ -18,6 +18,8 @@ import { RunManager, type ApprovalRequest, type RunManagerOptions, type RunStatu
 import { executePass } from "./pass.js";
 import { createHttpProvider } from "./providers.js";
 import { describeJsonError } from "./json-error.js";
+import { handleMcpPost, mcpParseError, type McpHost } from "./mcp.js";
+import { mcpToolEntry, type McpToolEntry } from "./mcp-tool.js";
 import { collectSecrets, mergeSecrets, redactSecrets } from "./secrets.js";
 import { deriveInputKey } from "./run-key.js";
 import { durableObjectSql } from "./sql.js";
@@ -31,8 +33,8 @@ export interface RuntimeEnv {
   /** The owner's bearer token: every admin route (runs, approvals, events, tables). Unset means open (local dev only). */
   ACTUATE_TOKEN?: string;
   /**
-   * A bearer token to give an agent: it can describe the actuator, start runs (POST /run) and read
-   * one run (GET /runs/:runId), and nothing else. It never approves, answers, posts events or reads tables,
+   * A bearer token to give an agent: it can describe the actuator, start runs (POST /run, or the tool on
+   * POST /mcp) and read one run (GET /runs/:runId), and nothing else. It never approves, answers, posts events or reads tables,
    * so the agent a run is gated against can't let itself through.
    */
   ACTUATE_RUN_TOKEN?: string;
@@ -127,10 +129,10 @@ function devOpenRouteRefusal(request: Request, url: URL): string | null {
   return null;
 }
 
-/** Routes an agent's ACTUATE_RUN_TOKEN reaches: describe, start a run, read one run. */
+/** Routes an agent's ACTUATE_RUN_TOKEN reaches: describe, start a run, read one run, and MCP, which does the same three. */
 function agentRoute(method: string, path: string): boolean {
   if (method === "GET" && path === "/") return true;
-  if (method === "POST" && path === "/run") return true;
+  if (method === "POST" && (path === "/run" || path === "/mcp")) return true;
   return method === "GET" && /^\/runs\/[^/]+$/.test(path);
 }
 
@@ -200,6 +202,14 @@ export function createRuntime<E extends RuntimeEnv = RuntimeEnv>(actuator: Actua
   } catch {
     inputShape = undefined;
   }
+  let mcpTool: McpToolEntry | undefined;
+  /** The actuator as an MCP tool, built on first use: the same entry the hosted platform lists. */
+  const toolEntry = (): McpToolEntry =>
+    (mcpTool ??= mcpToolEntry({
+      ...actuator,
+      inputSchema: z.toJSONSchema(actuator.input, { io: "input", unrepresentable: "any" }),
+      outputSchema: actuator.output ? z.toJSONSchema(actuator.output, { io: "output", unrepresentable: "any" }) : null,
+    }));
 
   class ActuatorObject extends DurableObject<E> {
     private manager!: RunManager;
@@ -456,6 +466,11 @@ export function createRuntime<E extends RuntimeEnv = RuntimeEnv>(actuator: Actua
           return this.startRun(new Request(request.url, { method: "POST", body: raw }), "webhook", `sig:${sig.slice(7, 39)}`);
         }
 
+        if (path === "/mcp" && method !== "POST") {
+          // GET would open a server stream and DELETE end a session: this endpoint has neither.
+          return new Response(null, { status: 405, headers: { allow: "POST" } });
+        }
+
         // Admin routes. ACTUATE_TOKEN (the owner) reaches every one; ACTUATE_RUN_TOKEN (an agent) only
         // starts and reads runs, so an agent can never approve, answer or fake an event for its own run.
         const token = this.env.ACTUATE_TOKEN;
@@ -487,6 +502,7 @@ export function createRuntime<E extends RuntimeEnv = RuntimeEnv>(actuator: Actua
           });
         }
         if (path === "/run" && method === "POST") return this.startRun(request, "api");
+        if (path === "/mcp") return this.mcp(request, owner);
         if (path === "/runs" && method === "GET") {
           const status = url.searchParams.get("status") as RunStatus | null;
           return json(
@@ -597,6 +613,39 @@ export function createRuntime<E extends RuntimeEnv = RuntimeEnv>(actuator: Actua
         );
       }
       return replyResponse(reply);
+    }
+
+    /** POST /mcp. The caller has what its token has over HTTP: an agent's run token starts and reads runs, the owner's also cancels. */
+    private async mcp(request: Request, owner: boolean): Promise<Response> {
+      const m = this.manager;
+      const host: McpHost = {
+        tool: toolEntry(),
+        now: Date.now,
+        getRun: (runId) => {
+          const run = m.getRun(runId);
+          return run && { run, steps: m.getSteps(runId) };
+        },
+        ...(owner ? { cancel: (runId: string) => void m.cancel(runId) } : {}),
+        start: async (args, keys) => {
+          const parsed = actuator.input.safeParse(args);
+          if (!parsed.success) return { issues: parsed.error.issues.map((i) => ({ path: i.path.map((p) => `/${String(p)}`).join(""), message: i.message })) };
+          const inputKey = keys.idempotencyKey ? undefined : await deriveInputKey(actuator.idempotencyKey, args);
+          const runKey = keys.idempotencyKey ?? keys.sessionKey;
+          return m.start({
+            input: parsed.data as Json,
+            trigger: { kind: "mcp" },
+            ...(runKey ? { idempotencyKey: runKey } : {}),
+            ...(inputKey ? { inputKey } : {}),
+          });
+        },
+      };
+      const body = await request.json().catch(() => undefined);
+      const out = body === undefined ? mcpParseError() : await handleMcpPost(body, (name) => request.headers.get(name) ?? undefined, host);
+      const headers: Record<string, string> = {
+        ...(out.body ? { "content-type": "application/json; charset=utf-8" } : {}),
+        ...(out.sessionId ? { "mcp-session-id": out.sessionId } : {}),
+      };
+      return new Response(out.body && JSON.stringify(out.body), { status: out.status, headers });
     }
 
     private async startRun(request: Request, kind: "api" | "webhook", signedKey?: string): Promise<Response> {

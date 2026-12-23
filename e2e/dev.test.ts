@@ -50,6 +50,23 @@ describe("actuate dev with the platform's guards (Sandbox)", () => {
     expect(list.find((r: { runId: string }) => r.runId === run.runId).usage).toEqual(run.usage);
   });
 
+  it("serves the actuator over MCP with no token, to this machine only, and doesn't count reads as the run's cost", async () => {
+    const rpc = (method: string, params: object) => dev.call("/mcp", { jsonrpc: "2.0", id: 1, method, params });
+    expect((await rpc("tools/list", {})).result.tools.map((t: { name: string }) => t.name)).toEqual([expect.any(String), "actuate_get_run"]);
+    const { tools } = (await rpc("tools/list", {})).result;
+    await rpc("tools/call", { name: tools[0].name, arguments: { mode: "ok" } });
+    const [run] = await dev.call("/runs");
+    expect(run).toMatchObject({ status: "COMPLETED", trigger: { kind: "mcp" }, usage: { rowsWritten: expect.any(Number) } });
+    expect(run.usage.rowsWritten).toBeGreaterThanOrEqual(4);
+    await rpc("tools/call", { name: "actuate_get_run", arguments: { runId: run.runId } });
+    expect((await dev.call(`/runs/${run.runId}`)).usage).toEqual(run.usage);
+
+    // A web page can't use it: neither another site's nor one that points its own name at this machine.
+    const list = { method: "POST", body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/list" }) };
+    expect((await dev.mf.dispatchFetch("http://localhost/mcp", { ...list, headers: { origin: "https://evil.example" } })).status).toBe(403);
+    expect((await dev.mf.dispatchFetch("http://evil.example/mcp", list)).status).toBe(403);
+  });
+
   it("refuses the SQL the platform refuses", async () => {
     const run = await dev.call("/run", { mode: "pragma" });
     expect(run).toMatchObject({ status: "FAILED", error: { message: "PRAGMA, ATTACH, DETACH, VACUUM and REINDEX are not allowed." } });

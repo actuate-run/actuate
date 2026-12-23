@@ -19,6 +19,8 @@ const WRITE_SQL = /^\s*(INSERT|UPDATE|DELETE|REPLACE)\b/i;
  * Errors: `fetch`, provider calls (`ctx.payment.*` etc.), `Date.now()`,
  * `new Date()`, `Math.random()` and `crypto.randomUUID()` outside a step.
  * `ctx.db.commitWithStep()` and `ctx.notifyOwner()` outside a step.
+ * `ctx.step.do` started together with another step in a `Promise.all([...])` (a warning when it is
+ * `Promise.all(items.map(...))`, which works for one item and fails for two).
  * Warnings: literal INSERT/UPDATE/DELETE through `ctx.db` outside a step, including
  * the entries of a `ctx.db.batch([...])`. A statement built with `ctx.db.statement`
  * isn't flagged on its own: building one has no effect until it is run.
@@ -47,6 +49,18 @@ export function checkSource(fileName: string, source: string): Diagnostic[] {
           const last = node.arguments[node.arguments.length - 1];
           for (const arg of node.arguments) visit(arg, inStep || arg === last);
           return;
+        }
+
+        if (!inStep && chain && chain[0] === "Promise" && chain.length === 2 && PROMISE_COMBINATORS.has(chain[1]!)) {
+          const parallel = parallelSteps(node.arguments[0], ctxName);
+          if (parallel) {
+            report(
+              node,
+              parallel,
+              "no-parallel-steps",
+              `Steps run one at a time, so ${ctxName}.step.do inside Promise.${chain[1]} fails when a second step starts. Await the steps one after another, or use Promise.${chain[1]} inside one step.`,
+            );
+          }
         }
 
         if (!inStep && chain) {
@@ -89,6 +103,43 @@ export function checkSource(fileName: string, source: string): Diagnostic[] {
     visit(fn.body, false);
   }
   return diagnostics.sort((a, b) => a.line - b.line || a.column - b.column);
+}
+
+const PROMISE_COMBINATORS = new Set(["all", "allSettled", "race", "any"]);
+
+/**
+ * Whether a Promise combinator's argument starts steps together: "error" for a literal list with a `ctx.step.do`
+ * and another step after it, "warning" for `items.map((x) => ctx.step.do(...))`, else null. Sleeps and other waits
+ * together are fine: only a `do` holds the run while it works.
+ */
+function parallelSteps(arg: ts.Expression | undefined, ctxName: string): "error" | "warning" | null {
+  if (!arg) return null;
+  if (ts.isArrayLiteralExpression(arg)) {
+    const steps = arg.elements.map((el) => stepCalls(el, ctxName));
+    const first = steps.findIndex((calls) => calls.has("do"));
+    return first !== -1 && steps.slice(first + 1).some((calls) => calls.size > 0) ? "error" : null;
+  }
+  if (ts.isCallExpression(arg) && ts.isPropertyAccessExpression(arg.expression) && arg.expression.name.text === "map") {
+    return arg.arguments[0] && stepCalls(arg.arguments[0], ctxName).has("do") ? "warning" : null;
+  }
+  return null;
+}
+
+/** The `ctx.step.*` methods called in an expression, leaving out what is inside a step's own callback. */
+function stepCalls(root: ts.Node, ctxName: string): Set<string> {
+  const found = new Set<string>();
+  const visit = (node: ts.Node): void => {
+    if (ts.isCallExpression(node)) {
+      const chain = propertyChain(node.expression);
+      if (chain?.length === 3 && chain[0] === ctxName && chain[1] === "step") {
+        found.add(chain[2]!);
+        return;
+      }
+    }
+    ts.forEachChild(node, visit);
+  };
+  visit(root);
+  return found;
 }
 
 /** A batch entry that writes: ctx.db.statement`INSERT ...`, or { sql: "UPDATE ..." }. */

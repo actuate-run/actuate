@@ -14,6 +14,19 @@ ${body}
 const rules = (src: string) => checkSource("a.ts", src).map((d) => `${d.severity}:${d.rule}`);
 
 describe("replay-safety linter", () => {
+  it("flags steps started together, and leaves sequential steps and parallel waits alone", () => {
+    const all = (body: string) => rules(wrap(body));
+    expect(all(`await Promise.all([ctx.step.do("a", () => 1), ctx.step.do("b", () => 2)]);`)).toEqual(["error:no-parallel-steps"]);
+    expect(all(`await Promise.allSettled([ctx.step.do("a", () => 1).catch(() => 0), ctx.step.sleep("s", "1 hour")]);`)).toEqual(["error:no-parallel-steps"]);
+    // Works for one item, fails for two: only a warning, so it can't block a deploy that works today.
+    expect(all(`await Promise.all(input.items.map((i) => ctx.step.do(\`a-\${i}\`, () => i)));`)).toEqual(["warning:no-parallel-steps"]);
+
+    expect(all(`await Promise.all([ctx.step.sleep("s1", "1 hour"), ctx.step.sleep("s2", "2 hours")]);`)).toEqual([]);
+    expect(all(`await Promise.all([ctx.step.do("a", () => 1)]);`)).toEqual([]);
+    expect(all(`await ctx.step.do("a", () => Promise.all([fetch("https://x"), fetch("https://y")]));`)).toEqual([]);
+    expect(all(`for (const i of input.items) await ctx.step.do(\`a-\${i}\`, () => i);`)).toEqual([]);
+  });
+
   it("passes the hello starter", () => {
     expect(checkSource("actuator.ts", HELLO_ACTUATOR)).toEqual([]);
   });

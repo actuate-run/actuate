@@ -323,6 +323,7 @@ export async function dev(options: DevOptions): Promise<void> {
   console.log(`
   ${meta.name} running at http://localhost:${options.port}
 
+  Agents (MCP):    claude mcp add --transport http ${meta.name} http://localhost:${options.port}/mcp
   Start a run:     ${CLI} run '{...}' ${local}
   Runs and rows:   ${CLI} logs [runId] ${local}
   Post an event:   ${CLI} event <key> '{}' ${local}

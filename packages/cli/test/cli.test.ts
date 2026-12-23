@@ -1,9 +1,11 @@
+import { PassThrough } from "node:stream";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { fakeServer, paidProject, runCli } from "./helpers.js";
+import { browserLogin, canOpenBrowser, pipedToken } from "../src/login.js";
 
 const fixture = fileURLToPath(new URL("./fixtures/project", import.meta.url));
 
@@ -273,6 +275,60 @@ describe("actuate login", () => {
     } finally {
       await rejected.close();
     }
+  });
+});
+
+describe("actuate login in the browser", () => {
+  const start = { deviceCode: "cli_device", userCode: "BCDF-GHJK", verificationUrl: "https://app.test/cli?code=BCDF-GHJK", expiresIn: 600, interval: 3 };
+  const login = async (polls: unknown[], begin: unknown = [201, start]) => {
+    let n = 0;
+    const srv = await fakeServer({ "POST /cli/login": begin, "POST /cli/login/token": () => polls[Math.min(n++, polls.length - 1)] });
+    const lines: string[] = [];
+    const opened: string[] = [];
+    try {
+      const token = await browserLogin(srv.url, { out: (l) => lines.push(l), open: (u) => opened.push(u), sleep: async () => {} });
+      return { token, lines: lines.join("\n"), opened, requests: srv.requests };
+    } finally {
+      await srv.close();
+    }
+  };
+
+  it("shows the code and the page, waits through hiccups, and returns the token", async () => {
+    const res = await login([{ status: "pending" }, [503, { error: "busy" }], { status: "pending" }, { status: "approved", token: "ak_new" }]);
+    expect(res.token).toBe("ak_new");
+    expect(res.lines).toContain("Your code: BCDF-GHJK");
+    expect(res.lines).toContain(start.verificationUrl);
+    expect(res.opened).toEqual([start.verificationUrl]);
+    expect(res.requests[0]!.body).toEqual({ device: expect.any(String) });
+    expect(res.requests.at(-1)!.body).toEqual({ deviceCode: "cli_device" });
+    // The long code is what collects the token: it is never shown.
+    expect(res.lines).not.toContain("cli_device");
+  });
+
+  it("stops when it is denied or expires", async () => {
+    await expect(login([{ status: "denied" }])).rejects.toThrow("denied in the dashboard");
+    await expect(login([{ status: "expired" }])).rejects.toThrow("expired");
+    await expect(login([{ status: "pending" }])).rejects.toThrow("expired");
+  });
+
+  it("returns null for an API without it, and never opens anything but a web page", async () => {
+    expect((await login([], [404, { error: "Not found" }])).token).toBeNull();
+    await expect(login([], [201, { ...start, verificationUrl: "file:///etc/passwd" }])).rejects.toThrow("isn't a web page");
+  });
+
+  it("opens a browser only where the person would see it", () => {
+    expect(canOpenBrowser({}, "darwin", true)).toBe(true);
+    expect(canOpenBrowser({ DISPLAY: ":0" }, "linux", true)).toBe(true);
+    expect(canOpenBrowser({}, "linux", true)).toBe(false);
+    expect(canOpenBrowser({ SSH_CONNECTION: "1" }, "darwin", true)).toBe(false);
+    expect(canOpenBrowser({}, "darwin", false)).toBe(false);
+  });
+
+  it("takes a token piped in, and doesn't wait on a silent stdin", async () => {
+    const piped = new PassThrough();
+    piped.end("ak_piped\n");
+    expect(await pipedToken(piped as never)).toBe("ak_piped");
+    expect(await pipedToken(new PassThrough() as never, 20)).toBe("");
   });
 });
 
